@@ -1,18 +1,21 @@
 ---
 title: Family-Wise Error
 description: >-
-  What family-wise error is, how the claim being tested determines whether it
-  applies, and when correction is worth the loss in power.
+  When running multiple tests inflates your error rate and when it doesn't,
+  decided by the claim the tests are backing rather than by how many there are.
 toc: true
+draft: true
 ---
 
 
 - [What family-wise error is](#what-family-wise-error-is)
-- [Claim 1: The treatment affects at least one of multiple outcomes](#claim-1-the-treatment-affects-at-least-one-of-multiple-outcomes)
-- [Claim 2: Every condition beats the control](#claim-2-every-condition-beats-the-control)
-- [Claim 3: Which of the outcomes does the treatment affect?](#claim-3-which-of-the-outcomes-does-the-treatment-affect)
-- [What counts as a “family”](#what-counts-as-a-family)
-- [When to correct and when not to](#when-to-correct-and-when-not-to)
+- [A family is the set of tests behind a single claim](#a-family-is-the-set-of-tests-behind-a-single-claim)
+- [When one significant test is enough to support the claim](#when-one-significant-test-is-enough-to-support-the-claim)
+- [When the claim needs every test to be significant](#when-the-claim-needs-every-test-to-be-significant)
+- [When the tests back different claims](#when-the-tests-back-different-claims)
+- [When you want to know which effects are real](#when-you-want-to-know-which-effects-are-real)
+- [When the claim is about a pattern](#when-the-claim-is-about-a-pattern)
+- [Deciding what counts as a family](#deciding-what-counts-as-a-family)
 
 <details class="code-fold">
 <summary>Code</summary>
@@ -23,25 +26,30 @@ library(tidyverse)
 theme_set(theme_minimal())
 
 color_primary <- "#2171b5"
-color_secondary <- "#888888"
 color_reference <- "gray50"
 ```
 
 </details>
 
+Run twenty tests on data where nothing is going on and there is a good chance that one of them comes out significant anyway. This is the worry behind the advice to correct for multiple comparisons, and the advice is usually given as though the number of tests were what mattered. What decides it is which tests belong together as support for a single claim. Both mistakes cost something: skipping a correction that was needed means believing something chance produced, while applying one that was not needed makes real effects harder to find.
+
 ## What family-wise error is
 
-A single hypothesis test run at α = .05 has a 5% chance of a false positive when the null hypothesis is true.
+A single test run at α = .05 carries a 5% chance of a false positive when the effect it tests is absent. Run several such tests and the chance that at least one comes out significant grows, since each test brings its own 5% opportunity. The family-wise error rate is the probability of at least one false positive across a set of tests, called a family.
 
-Running more than one test on the same data raises the probability that at least one of them turns up significant by chance alone, even though each test still runs at α = .05. The family-wise error rate is the probability of at least one false positive across a set, or family, of tests, all conducted under a true null.
+The rate only means something once you say which tests make up the family. Twenty tests might form one family, or twenty families of one, and their number says nothing about which of the two it is.
 
-Whether that probability is the right thing to worry about depends on the claim the tests are being used to support.
+## A family is the set of tests behind a single claim
 
-## Claim 1: The treatment affects at least one of multiple outcomes
+The tests in a family are the ones that work together to support one claim. Take a treatment tested on four outcomes. If the claim is that the treatment works, and any one of the four outcomes showing a difference would support that, then the four tests back a single claim and form one family. If each outcome is instead a separate question with its own conclusion, each test stands alone and there are four families of one.
 
-The first scenario is a claim that holds as soon as any one of several tests comes out significant. It comes up when researchers compare a treatment group to a control group and record multiple outcome measures rather than one, because they don’t know in advance which of them the treatment might affect: the research claim is then that the treatment affects at least one of these outcomes.
+So the thing to ask about a set of tests is what claim they support, and what would have to happen for that claim to be asserted when it is false. The answer decides whether running more tests puts the claim at more risk.
 
-Suppose, for illustration, that this claim is false: the treatment affects none of the outcomes, so every one of the comparisons is testing a true null. The claim is wrongly supported whenever at least one of the comparisons is significant by chance. Tracking whether at least one of the first m comparisons is significant, for m = 1 through 20, traces out how often that mistake happens as more outcomes are added.
+## When one significant test is enough to support the claim
+
+Some claims are supported the moment any one test comes out significant. A researcher measures four outcomes, not knowing in advance which one the treatment will move, and concludes that the treatment works when one of them shows a difference. Another correlates ten personality measures with job performance and concludes that personality predicts performance on the strength of the one correlation that reached significance. A third splits the sample into six subgroups and reports that the effect is there in one of them. In each case a single significant test is enough, so every test added is another opportunity to support the same claim. This is the structure behind much of what is called researcher degrees of freedom <span data-cite-id="simmons2011" data-cite-quote="[]" data-cite-page="" class="cite-ref">(**simmons2011?**)</span>.
+
+How often does such a claim go wrong? Suppose the treatment does nothing at all, so none of the four outcomes has a real effect. The claim is then asserted whenever any one of the tests comes out significant by chance, which gives four separate opportunities for a 5% event.
 
 <details class="code-fold">
 <summary>Code</summary>
@@ -58,222 +66,56 @@ fwer_any_effect <- tibble(
 ggplot(fwer_any_effect, aes(x = m, y = fwer)) +
   geom_line(color = color_primary) +
   geom_point(color = color_primary) +
-  scale_y_continuous(labels = scales::percent_format()) +
-  labs(x = "Number of outcomes measured (m)", y = "P(claim wrongly asserted)")
-```
-
-</details>
-
-![Probability of wrongly claiming the treatment affected at least one outcome, as a function of the number of outcomes measured, from 1 - (1 - .05)^m.](index_files/figure-commonmark/fwer-any-effect-1.svg)
-
-The false-claim rate is 1 - (1 - α)^m. With one outcome measured, it equals α, the per-comparison rate. With five outcomes it has already climbed past 20%; with twenty, past 60%.
-
-The claim here is disjunctive: it is true if the treatment affects at least one outcome, so a false claim requires only one of the m comparisons to be a false positive. That is exactly the family-wise error rate, and it grows with the number of outcomes tested. A claim of this shape needs a correction procedure to keep the false-claim rate near the intended level.
-
-## Claim 2: Every condition beats the control
-
-The second scenario is a claim that only holds if every one of several tests comes out significant. In a different study, researchers compare four treatment conditions against a single shared control and claim that every one of the four beats it — four redesigned versions of a product tested against the current baseline, say, with the claim being that all four improve on it. This claim is conjunctive rather than disjunctive: it is only true if every one of the four individual comparisons reflects a real difference, and asserting it means requiring all four p-values to be significant at once.
-
-The simulation below is run across configurations that differ in how many of the four conditions are genuinely identical to control, from all four (a true null throughout) down to none (all four genuinely differ by the same amount), while the rest are drawn with a real effect. Each simulated dataset draws one control sample and reuses it for all four comparisons, matching a shared-control design. For each configuration it records how often all four comparisons are significant at once, both without correction and under a Bonferroni correction that divides α by 4.
-
-<details class="code-fold">
-<summary>Code</summary>
-
-``` r
-set.seed(123)
-n <- 40
-k <- 4
-d <- 0.6
-alpha <- .05
-n_sim <- 8000
-
-sim_all_beat_control <- map_dfr(0:k, \(n_null) {
-  effects <- c(rep(0, n_null), rep(d, k - n_null))
-
-  reps <- map_dfr(seq_len(n_sim), \(i) {
-    control <- rnorm(n, 0, 1)
-    ps <- map_dbl(effects, \(delta) {
-      treatment <- rnorm(n, delta, 1)
-      t.test(treatment, control)$p.value
-    })
-    tibble(
-      Uncorrected = all(ps < alpha),
-      Corrected = all(ps < alpha / k)
-    )
-  })
-
-  tibble(
-    n_null = n_null,
-    Uncorrected = mean(reps$Uncorrected),
-    Corrected = mean(reps$Corrected)
-  )
-})
-
-sim_all_beat_control
-```
-
-</details>
-
-| n_null | Uncorrected | Corrected |
-|-------:|------------:|----------:|
-|      0 |    0.490375 |  0.245375 |
-|      1 |    0.028000 |  0.006000 |
-|      2 |    0.004875 |  0.000250 |
-|      3 |    0.002625 |  0.000375 |
-|      4 |    0.001250 |  0.000125 |
-
-``` r
-sim_all_beat_control_long <- sim_all_beat_control |>
-  pivot_longer(
-    c(Uncorrected, Corrected),
-    names_to = "method",
-    values_to = "rate"
-  )
-
-ggplot(sim_all_beat_control_long, aes(x = n_null, y = rate, color = method)) +
-  geom_line() +
-  geom_point() +
   geom_hline(yintercept = alpha, linetype = "dashed", color = color_reference) +
-  scale_color_manual(
-    values = c("Uncorrected" = color_primary, "Corrected" = color_secondary)
-  ) +
+  scale_y_continuous(labels = scales::percent_format()) +
   labs(
-    x = "Number of the 4 conditions that are truly identical to control",
-    y = "P(all 4 comparisons significant)",
-    color = NULL
+    x = "Number of tests run (m)",
+    y = "P(claim wrongly asserted)"
   )
-```
-
-![P(all four comparisons significant) as a function of how many of the four conditions are truly identical to control. The dashed line marks α = .05.](index_files/figure-commonmark/plot-all-beat-control-1.svg)
-
-The right-hand side of the plot is where the claim is false: at least one of the four conditions doesn’t really differ from control, so asserting “all four beat control” would be a mistake. Making that mistake requires the one (or more) truly null comparisons to come up significant by chance while the genuinely different conditions also come up significant. Requiring more from the compound event only makes it less likely, not more, so the uncorrected false-claim rate stays at or below α across every one of these configurations without any correction at all.
-
-The left-hand side, at zero truly null conditions, is where the claim is true: all four conditions really do differ from control. There, the value on the y-axis is the power to correctly assert the claim, not an error rate, and this is where the two methods pull apart. The uncorrected procedure has substantially more power to detect the true conjunction than the Bonferroni-corrected one, because the correction applies a stricter threshold on all four comparisons even though the false-claim rate was already controlled without it.
-
-A claim that only holds when every one of several comparisons holds is called an intersection-union test. Using each comparison at the uncorrected level α already keeps the overall false-claim rate at or below α, regardless of how many comparisons are involved or how correlated they are with each other. Correcting for multiplicity here trades power for protection the claim never needed.
-
-## Claim 3: Which of the outcomes does the treatment affect?
-
-The third scenario sits between the first two. A researcher measures many outcomes, tests each one, and reports the subset that came out significant as the outcomes the treatment affected. The claim is not that at least one outcome is affected, and not that all of them are. It is a claim about the membership of the reported set, asserted separately for each outcome the set contains.
-
-A single false positive does not sink a claim of this shape the way it sinks the disjunctive claim of the first scenario, because the other genuine discoveries still stand. But multiplicity cannot be ignored the way it can for the conjunctive claim of the second, because each outcome in the set is asserted on its own and each one can be wrong. What matters is how large a fraction of the reported set is wrong. The relevant quantity is the false discovery rate: the expected proportion of false positives among the outcomes flagged as significant, counting the proportion as zero when nothing is flagged.
-
-This is a different target from the family-wise error rate. The family-wise error rate asks whether there is any false positive at all; the false discovery rate asks what share of the flagged outcomes are false. When a researcher screens twenty outcomes expecting to follow up on the hits, one false positive among ten genuine discoveries is a very different situation from one false positive and nothing else, and the family-wise error rate treats them the same.
-
-The simulation below measures twenty outcomes and varies how many of them are truly identical to control, from none up to all twenty, drawing the rest with a real effect of the same size. For each simulated dataset it tests all twenty comparisons and forms a reported set three ways: uncorrected, with each comparison at α; Bonferroni, which divides α by twenty and controls the family-wise error rate; and Benjamini-Hochberg, which controls the false discovery rate at a target level q. For each configuration it records the false discovery rate and the proportion of the truly affected outcomes that end up flagged.
-
-<details class="code-fold">
-<summary>Code</summary>
-
-``` r
-set.seed(123)
-n <- 40
-k <- 20
-d <- 0.6
-q <- .05
-n_sim <- 2000
-
-sim_which_outcomes <- map_dfr(seq(0, k, by = 4), \(n_null) {
-  is_null <- c(rep(TRUE, n_null), rep(FALSE, k - n_null))
-  effects <- ifelse(is_null, 0, d)
-
-  reps <- map_dfr(seq_len(n_sim), \(i) {
-    ps <- map_dbl(effects, \(delta) {
-      control <- rnorm(n, 0, 1)
-      treatment <- rnorm(n, delta, 1)
-      t.test(treatment, control)$p.value
-    })
-
-    flag <- function(reject) {
-      tibble(
-        fdp = sum(reject & is_null) / max(1, sum(reject)),
-        tdr = sum(reject & !is_null) / max(1, sum(!is_null))
-      )
-    }
-
-    bind_rows(
-      flag(ps < q) |> mutate(method = "Uncorrected"),
-      flag(ps < q / k) |> mutate(method = "Bonferroni"),
-      flag(p.adjust(ps, "BH") < q) |> mutate(method = "Benjamini-Hochberg")
-    )
-  })
-
-  reps |>
-    group_by(method) |>
-    summarize(fdr = mean(fdp), power = mean(tdr), .groups = "drop") |>
-    mutate(n_null = n_null)
-})
 ```
 
 </details>
 
-``` r
-sim_which_outcomes |>
-  filter(method %in% c("Uncorrected", "Benjamini-Hochberg")) |>
-  ggplot(aes(x = n_null, y = fdr, color = method)) +
-  geom_line() +
-  geom_point() +
-  geom_hline(yintercept = q, linetype = "dashed", color = color_reference) +
-  scale_y_continuous(labels = scales::percent_format()) +
-  scale_color_manual(
-    values = c(
-      "Benjamini-Hochberg" = color_primary,
-      "Uncorrected" = color_secondary
-    )
-  ) +
-  labs(
-    x = "Number of the 20 outcomes that are truly identical to control",
-    y = "False discovery rate",
-    color = NULL
-  )
-```
+![Probability of wrongly claiming at least one real effect for independent tests, as a function of the number of tests run. The dashed line marks α = .05.](index_files/figure-commonmark/fwer-any-effect-1.svg)
 
-![False discovery rate as a function of how many of the 20 outcomes are truly identical to control, without correction and under Benjamini-Hochberg. The dashed line marks the target q = .05.](index_files/figure-commonmark/plot-which-outcomes-fdr-1.svg)
+With one test the risk is the 5% we started with. With four it is 19%, with ten it is 40%, and with twenty it is over 60%.
 
-Without correction, the false discovery rate climbs well past the target as more of the outcomes are truly null, because each null outcome contributes its own 5% chance of a false positive to the reported set. Benjamini-Hochberg holds the false discovery rate at or below q across every configuration. Where there are no true effects at all, at the far right, it coincides with the family-wise error rate, since any single false positive then makes the entire reported set false.
+A correction brings the risk back down by making each individual test harder to pass. Bonferroni’s version divides the threshold by the number of tests, so with four outcomes each test needs a p-value below .0125 instead of .05. Any single significant test still supports the claim, but chance now has a smaller opening in each test, and the four openings together add back up to the 5% the claim was meant to carry.
 
-Controlling the false discovery rate is not the same as controlling the family-wise error rate, and Bonferroni does the latter. The question is what that stricter control costs in true discoveries.
+How fast the risk grows depends on how much the tests overlap. The graph assumes the tests are independent, which four outcomes measured on the same participants usually are not. Tests that move together tend to come out significant together, so a chance result on one arrives alongside chance results on the others rather than creating a fresh opportunity to go wrong. Four measures of much the same underlying thing amount to a single test, and the risk stays near 5% however many of them are run. The graph therefore overstates the risk for correlated tests, and a Bonferroni correction applied to them sets the threshold lower than the situation calls for. The claim stays protected, and what it costs is detecting real effects that a less strict threshold would have caught.
 
-``` r
-sim_which_outcomes |>
-  filter(method %in% c("Bonferroni", "Benjamini-Hochberg"), n_null < k) |>
-  ggplot(aes(x = n_null, y = power, color = method)) +
-  geom_line() +
-  geom_point() +
-  scale_y_continuous(labels = scales::percent_format()) +
-  scale_color_manual(
-    values = c(
-      "Benjamini-Hochberg" = color_primary,
-      "Bonferroni" = color_secondary
-    )
-  ) +
-  labs(
-    x = "Number of the 20 outcomes that are truly identical to control",
-    y = "Proportion of true effects flagged",
-    color = NULL
-  )
-```
+## When the claim needs every test to be significant
 
-![Proportion of the truly affected outcomes that get flagged, under Bonferroni and Benjamini-Hochberg, as a function of how many of the 20 outcomes are truly identical to control.](index_files/figure-commonmark/plot-which-outcomes-power-1.svg)
+Other claims require every one of their tests to come out significant. A researcher comparing four treatment conditions against a shared control and claiming that all four work needs four significant tests. Mediation works the same way, since the claim needs X to affect the mediator, the mediator to affect the outcome, and the indirect path to hold up. So does a paper claiming its effect showed up in every one of its five studies rather than somewhere among them.
 
-When many of the outcomes carry a real effect, Benjamini-Hochberg flags substantially more of them than Bonferroni does, because its threshold relaxes as more small p-values appear. As the number of true effects shrinks, the gap narrows: with fewer genuine effects among many null outcomes, there is less for the relaxed threshold to work with, and Benjamini-Hochberg moves toward Bonferroni. The gain from targeting the false discovery rate is largest exactly when it matters most, when there are many real effects to be found.
+Asserting a claim like this wrongly takes something different. The claim is false as soon as one of its parts is false, so asserting it wrongly means every test came out significant while at least one of the effects was absent.
 
-The identification claim calls for controlling the false discovery rate, not the family-wise error rate. Bonferroni guards against any false positive at all, which is stricter than a claim about the membership of a set requires, and it pays for that strictness in missed true effects. Benjamini-Hochberg controls the quantity the claim actually puts at risk, the fraction of the reported set that is false, and recovers much of the lost power in return.
+Say three of the four treatments really do work and the fourth does nothing. Claiming that all four work then requires the fourth test to come out significant by chance, which happens 5% of the time. If two of the treatments do nothing, both of their tests have to come out significant by chance at the same time, which happens far less often, and the more treatments that do nothing, the more chance results have to line up at once. The risk is highest when exactly one part of the claim is false, and even then it is only 5%.
 
-## What counts as a “family”
+A claim like this is only as strong as its weakest test, and that is what keeps the risk down. Every test added is another way for the claim to go unsupported, rather than another way to support it wrongly. Correcting makes each test harder to pass and the claim as a whole harder to assert, which costs power without buying protection, since the risk was already 5% before the correction. Statisticians call this an intersection-union test, and it needs no adjustment whatever the correlation between the tests.
 
-The formula from the first scenario takes one input: m, the number of tests in the family. Deciding what belongs in that family is a judgment call, not something the data can settle.
+## When the tests back different claims
 
-A family is usually understood as the set of tests that address one research question or one claim. The 20 outcome comparisons in the first scenario are a natural family, since a reader would treat “the treatment did something” as one claim regardless of which specific outcome carries it. A comparison reported in an unrelated part of the same paper, addressing a different question with different data, is ordinarily a separate family: correcting across it would control an error rate that has no shared claim behind it.
+Tests backing separate claims do not form a family at all. A paper reporting three unrelated hypotheses makes three claims, each resting on its own test at 5%. Correcting across them would control the risk of a compound claim nobody is making, that all three findings hold at once, and readers take each of the three on its own terms.
 
-The boundary gets harder to draw with secondary or exploratory comparisons. A study with one pre-registered primary outcome and ten additional outcomes examined without a specific prior hypothesis raises the question of whether the primary test stands alone or belongs to a family of eleven. Two researchers can look at the same set of analyses and disagree about how many families it contains, because the answer depends on what claim each analysis is being used to support, not on any property of the data itself.
+This holds as long as the three hypotheses were fixed in advance and each is reported whatever its test says. Choosing which hypotheses to write up after seeing which ones came out significant turns them back into a batch supporting one implicit claim, that something here is worth reporting, and any single significant test supports that.
 
-## When to correct and when not to
+## When you want to know which effects are real
 
-A single planned comparison, specified before the data were seen and used to answer one question, is a family of one. The formula from the first scenario gives a family-wise error rate equal to α in that case, so there is nothing for a correction to do.
+Screening many effects and reporting the ones that came out significant is a different situation again, because each reported effect is a claim in its own right. A study testing fifty candidate genes and reporting the seven that reached significance makes seven claims, not one.
 
-Beyond that, whether a family needs correction, and what kind, depends on the shape of the claim, not just the number of comparisons in it. A disjunctive claim — true if any one comparison shows an effect, as in the first scenario — is put at risk by a single false positive, and the false-claim rate climbs with the number of comparisons exactly as the family-wise error rate does. A conjunctive claim — true only if every comparison shows an effect, as in the second scenario — is protected by its own structure: making the compound claim requires every comparison to come out significant, and that requirement can only lower the chance of a false claim, never raise it. An identification claim — asserting which specific comparisons hold, as in the third scenario — needs correction too, but aimed at the false discovery rate rather than the family-wise error rate, because what is at risk is the fraction of the reported set that is wrong rather than the presence of any single false positive. The conjunctive claim is the one that needs no correction at all.
+That changes what is worth controlling. A single claim is either right or wrong, but a set of seven can be partly wrong, so the useful quantity is the share of the seven that are false positives, known as the false discovery rate. Keeping that share low, with a procedure such as Benjamini-Hochberg, is less strict than demanding no more than a 5% chance of even one mistake across all fifty tests. It suits work meant to produce candidates for follow-up, where a few false leads are tolerable and missing the real ones is not.
 
-Even where correction is warranted, it is a trade, not a free improvement: holding the family-wise error rate at α means using a stricter threshold for each individual test, which lowers the power to detect a real effect on any one of them. Whether that trade is worth making depends on the cost of a false positive relative to the cost of missing a true effect in the context at hand. A confirmatory result that will inform a costly downstream decision usually calls for tighter control; an early, exploratory scan intended to generate candidates for later, better-powered follow-up can tolerate a higher family-wise error rate in exchange for more power to notice something worth pursuing.
+## When the claim is about a pattern
 
-The [omnibus F-test](../omnibus-test/) page works through this trade-off concretely for the case of pairwise comparisons following an ANOVA, comparing an uncorrected procedure against Holm and Tukey correction under a partial null.
+A moderation claim says an effect is present in one condition and absent in another, which mixes a rejection with a non-rejection. Showing the effect in the first condition means rejecting a null. Showing its absence in the second means affirming one, and a non-significant test is not evidence that an effect is zero.
+
+The claim that the two conditions differ is a single test, the interaction, and that is the test the claim should rest on. A significant simple effect in one condition alongside a non-significant one in the other is not a test of moderation, because the difference between significant and not significant is not itself significant <span data-cite-id="gelman2006" data-cite-quote="[]" data-cite-page="" class="cite-ref">(**gelman2006?**)</span>.
+
+Resting the claim on the interaction leaves nothing to correct, since one claim is then supported by one test. The multiplicity question comes back only when the simple effects are tested afterwards to work out which condition carries the effect. Those tests form a family of their own, supporting a new claim about where the effect lives rather than the moderation claim itself.
+
+## Deciding what counts as a family
+
+The question to ask is which tests form a family, and a family is the set of tests supporting a single claim. Whether a correction is needed follows from the answer, and the number of tests run has no say in it. A claim that any one significant test would support gains a way to go wrong with every test added, and a correction is what holds its risk at 5%. A claim needing all of its tests already sits at or below 5%, so correcting only costs power. Tests backing separate claims are separate families and need nothing. A single planned comparison is a family of one, where the risk is 5% and there is nothing to correct.
+
+None of this is settled by the data. Two researchers can look at the same output and disagree about how many families it contains, because the answer depends on what each of them is claiming, and that is decided before the analysis rather than found inside it.
