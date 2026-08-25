@@ -1,0 +1,450 @@
+---
+title: "Selection Bias"
+description: "About selection biases in surveys, how large it tends to be, and how to reason about it when it can't be measured directly"
+toc: true
+order: 1
+draft: true
+---
+
+```{r}
+#| label: setup
+#| message: false
+#| code-fold: true
+library(tidyverse)
+
+theme_set(theme_minimal())
+
+color_primary <- "#2171b5"
+color_secondary <- "#888888"
+color_reference <- "gray50"
+
+set.seed(42)
+```
+
+<!--
+Outline:
+1. Opening — an estimate is wrong when the people missing from a survey differ, on the outcome being measured, from the people who responded
+2. The one number that matters — the whole problem comes down to whether responding relates to the outcome itself
+3. Seeing it happen — simulation: two response mechanisms, same response rate, only one relates to the outcome, only that one is biased
+4. Putting a number on the correlation — Meng's identity: bias = correlation × response-rate amplification × outcome SD; a small correlation still costs a lot once the response rate is low
+5. How big is this in practice — Groves & Peytcheva: bias is common, varies enormously by question, has little relation to response rate
+6. Assessing it when you can't see the missing people — frame/register comparison, follow-up studies, benchmarking
+7. Reasoning without measuring it — sensitivity analysis: sweep the unknown gap, check if the conclusion survives
+-->
+
+Not everyone invited for a survey completes the survey. As a result, an estimate computed from the responses that were obtained — a mean, a percentage — can end up being unrepresentative of the targetted population. On this page, we cover how to quantify this problem, cover literature on how common this problem is, and what we can do about it.
+
+## The main question
+
+The whole question comes down to a single relationship: does responding to the survey relate to the outcome itself? For each person, whether they respond and what their answer would be are two separate properties. If those properties are unrelated, the non-respondents form a random subset of the population — losing them costs precision, but the estimate still equals the population value on average. If the two properties are related, though, the people left out differ systematically from the people counted. Healthier people, for instance, are more inclined to answer a health survey than sicker ones. When that happens, the estimate differs from the population value in a predictable direction, no matter how many people are missing.
+
+That predictable, systematic error is what's meant by non-response bias.
+
+## Simulation
+
+To see this play out, we simulate a national health survey. Each person has a latent health level that shapes their behaviour and, crucially, their willingness to respond.
+
+```{r}
+#| label: population
+
+N <- 100000
+
+population <- tibble(
+  id = 1:N,
+  health = rnorm(N)
+) |>
+  mutate(
+    activity = 180 + 30 * health + rnorm(N, sd = 45),
+    smoker = rbinom(N, 1, plogis(-1.1 - 0.7 * health))
+  )
+
+true_activity <- mean(population$activity)
+true_smoke <- mean(population$smoker)
+
+head(population)
+```
+
+Health is a single latent score summarizing each person's physical condition: it drives physical activity (healthier people exercise more), smoking (healthier people are less likely to smoke), and — the key design choice — who responds to the survey.
+
+We want two population quantities: mean weekly physical activity (a **mean**, `r round(mean(population$activity))` minutes) and the proportion who smoke (a **percentage**, `r round(100 * mean(population$smoker))`%).
+
+Now the response mechanism. We compare two worlds that have the **same response rate** but differ in *why* people respond. In the first, we turn each person's health score into a response probability with a logistic curve (`plogis`), which keeps it between 0 and 1: healthier people get a higher chance of responding. In the second, every person gets the same probability — the average from the first world — so responding has nothing to do with health (missing completely at random).
+
+```{r}
+#| label: response-mechanisms
+
+population <- population |>
+  mutate(
+    p_related = plogis(-0.6 + 0.9 * health),
+    p_unrelated = mean(p_related)
+  )
+
+response_rate <- mean(population$p_related)
+
+population
+```
+
+The response rate works out to `r round(100 * response_rate)`%. Look first at what happens when responding has nothing to do with health: everyone gets the same probability of responding, and we draw an achieved sample of completes from among whoever would respond.
+
+```{r}
+#| label: simulate-unrelated
+
+n_responders <- 5000
+
+unrelated_estimate <- population |>
+  mutate(responds_unrelated = runif(n()) < p_unrelated) |>
+  filter(responds_unrelated) |>
+  slice_sample(n = n_responders) |>
+  summarise(activity = mean(activity), smoke = mean(smoker))
+
+unrelated_estimate
+```
+
+The estimate lands close to the population value (`r round(unrelated_estimate$activity)` minutes, `r round(100 * unrelated_estimate$smoke)`% smoking, versus `r round(true_activity)` minutes and `r round(100 * true_smoke)`% in the full population) — unsurprising, since who responds has nothing to do with activity or smoking.
+
+Now the health-related mechanism: the same response rate, but healthier people are more likely to be among the responders.
+
+```{r}
+#| label: simulate-related
+
+related_estimate <- population |>
+  mutate(responds_related = runif(n()) < p_related) |>
+  filter(responds_related) |>
+  slice_sample(n = n_responders) |>
+  summarise(activity = mean(activity), smoke = mean(smoker))
+
+related_estimate
+```
+
+This time the estimate is visibly off: `r round(related_estimate$activity)` minutes and `r round(100 * related_estimate$smoke)`% smoking, overstating activity and understating smoking because healthier people are over-represented among responders. Both draws pull the same number of completes from the same population; the only difference is which rule decided who's in it. Non-response by itself does nothing; non-response **correlated with the outcome** is the whole problem.
+
+That relationship can differ by outcome, so the same survey can be biased for some outcome measures and fine for others.
+
+## Quantifying the bias
+
+The relationship between health and responding could take many shapes: a threshold where only the sickest people stay silent, a smooth gradient across the whole health range, or perhaps a U-shape where only the healthiest and sickest people respond. Whatever the shape, it collapses to a single number, for a simple reason: responding is a yes/no outcome, and a yes/no outcome only has one thing that can go wrong for our purposes — the people who said yes can have a different average outcome value than the people who said no. It doesn't matter whether a sharp health cutoff produced that gap, a smooth gradient did, or age did it indirectly; all of that detail only affects how big the gap between the two averages turns out to be, not what we need to measure. The correlation between responding (coded 1 for yes, 0 for no) and the outcome is just a standard way of expressing the size of that gap as a single number. So instead of tracking the mechanism behind who responds, it's enough to track this one number.
+
+```{r}
+#| label: fig-mechanism-shapes
+#| echo: false
+#| fig-cap: "Three different shapes for how health relates to responding, all reduced to a single gap between the responders' and non-responders' average health."
+
+n_demo <- 8000
+
+mechanism_demo <- tibble(health = rnorm(n_demo)) |>
+  mutate(
+    p_threshold = if_else(health > 0, 0.8, 0.2),
+    p_gradient = plogis(1.1 * health),
+    p_ushape = plogis(-1 + 1.6 * abs(health))
+  ) |>
+  pivot_longer(
+    starts_with("p_"),
+    names_to = "mechanism",
+    names_prefix = "p_",
+    values_to = "p_respond"
+  ) |>
+  mutate(
+    mechanism = recode(
+      mechanism,
+      threshold = "Threshold",
+      gradient = "Gradient",
+      ushape = "U-shape"
+    ),
+    mechanism = factor(mechanism, levels = c("Threshold", "Gradient", "U-shape")),
+    responded = if_else(runif(n()) < p_respond, "Responded", "Did not respond")
+  )
+
+mechanism_summary <- mechanism_demo |>
+  summarise(
+    gap = mean(health[responded == "Responded"]) - mean(health[responded == "Did not respond"]),
+    correlation = cor(health, responded == "Responded"),
+    .by = mechanism
+  ) |>
+  mutate(label = paste0("gap = ", round(gap, 2), ", r = ", round(correlation, 2)))
+
+group_means <- mechanism_demo |>
+  summarise(mean_health = mean(health), .by = c(mechanism, responded))
+
+ggplot(mechanism_demo, aes(health, fill = responded)) +
+  geom_density(alpha = 0.5, color = NA) +
+  geom_vline(
+    data = group_means,
+    aes(xintercept = mean_health, color = responded),
+    linetype = "dashed",
+    linewidth = 0.7
+  ) +
+  geom_text(
+    data = mechanism_summary,
+    aes(x = -Inf, y = Inf, label = label),
+    inherit.aes = FALSE,
+    hjust = -0.05,
+    vjust = 1.5,
+    size = 3.2
+  ) +
+  facet_wrap(~mechanism) +
+  scale_fill_manual(values = c("Responded" = color_primary, "Did not respond" = color_secondary)) +
+  scale_color_manual(values = c("Responded" = color_primary, "Did not respond" = color_secondary), guide = "none") +
+  labs(x = "Health", y = "Density", fill = NULL)
+```
+
+The dashed lines mark each group's average health. The threshold and gradient mechanisms both pull the "responded" average away from the "didn't respond" average, in proportion to how strongly health predicts responding — and the correlation tracks that gap. The symmetric U-shape is different: both extremes respond more, but they pull the average in opposite directions and cancel out, so the gap — and the correlation — lands close to zero, even though responding clearly isn't random with respect to health.
+
+Calling that number a correlation rather than a difference is not just a relabeling — the two are the same information wearing different clothes. A correlation measures how much two things move together, scaled by how much each one varies on its own. Here, "how much responding and health move together" is exactly the gap between the average health of responders and everyone else, and "how much responding varies on its own" is fixed by the response rate. So the correlation is that gap, divided by a factor set by the response rate — which is also why writing it as a correlation is useful: it strips the response rate's own contribution out of the number, leaving a measure of the relationship itself that's uncontaminated by how many people happened to respond. That matters because the response rate also affects the bias through a separate channel of its own, described next.
+
+That correlation does more than decide whether there is bias — together with the response rate, it decides how large the bias is. Meng (2018) gives the exact relationship:
+
+$$
+\text{respondent estimate} - \text{population value} = \rho \times \sqrt{\frac{1-f}{f}} \times \sigma
+$$
+
+Three quantities multiply. $\rho$ is the correlation between responding and the outcome: zero for the unrelated mechanism in the simulation above, positive for the health-related one. $\sigma$ is how much the outcome varies across the population — an outcome with little variation cannot produce much bias, whatever the correlation. And $\sqrt{(1-f)/f}$ is an amplification factor set by the response rate $f$: small when most people respond, and growing quickly as the response rate falls, because a lower response rate leaves more room for a given correlation to pull the estimate away from the population value.
+
+```{r}
+#| label: amplification-values
+#| echo: false
+
+amplify <- function(f) sqrt((1 - f) / f)
+```
+
+At a 90% response rate that amplification factor is only `r round(amplify(0.9), 2)`, so even a fairly strong correlation produces little bias. At a 10% response rate it is `r round(amplify(0.1), 2)`, so a correlation too small to notice in any other context can produce a bias close to a full standard deviation.
+
+```{r}
+#| label: fig-correlation-cost
+#| echo: false
+#| fig-cap: "Bias implied by a given correlation between responding and the outcome, at several response rates. Shaded band = the 0.1–0.25 SD range of bias Groves and Peytcheva (2008) found typical in practice."
+
+correlation_cost <- expand_grid(
+  correlation = seq(0, 0.3, by = 0.005),
+  response_rate = c(0.1, 0.3, 0.5, 0.7, 0.9)
+) |>
+  mutate(
+    bias_sd = correlation * amplify(response_rate),
+    response_rate = factor(paste0(100 * response_rate, "%"))
+  )
+
+ggplot(correlation_cost, aes(correlation, bias_sd, color = response_rate)) +
+  annotate(
+    "rect",
+    xmin = -Inf,
+    xmax = Inf,
+    ymin = 0.1,
+    ymax = 0.25,
+    alpha = 0.12,
+    fill = color_primary
+  ) +
+  geom_line(linewidth = 1) +
+  scale_color_viridis_d(name = "Response rate") +
+  labs(
+    x = "Correlation between responding and the outcome",
+    y = "Implied bias (SD units)"
+  )
+```
+
+A correlation of 0.1 — weak enough to be easy to miss in a quick check — already lands inside that typical bias range once the response rate drops to around half. This is why response rate alone is a poor guide to how worried to be: what sets the size of the problem is the response rate together with the correlation, and that correlation is exactly the thing a response rate cannot tell you.
+
+## How large does the gap get in practice?
+
+Groves and Peytcheva (2008) assembled the largest empirical picture available: 959 non-response-bias estimates from 59 published studies, spanning non-response rates from 14% to 72% (mean 36%). Most of the relative bias in that dataset was modest — under 20% for most estimates — but a handful ran close to 100%, [no fucking clue what these percentages refer to] and the size of the bias bore essentially no relationship to how high the non-response rate was. Large biases can happen in surveys with low non-response, and small biases can happen in surveys with high non-response.
+
+Within that dataset, some kinds of questions carried much larger biases than others. Averaged across the 44 studies with standardised estimates:
+
+| What differs | Higher-bias group | Lower-bias group | Gap (higher) | Gap (lower) |
+|---|---|---|---|---|
+| Question type | Attitudes and opinions | Behaviors or demographics | 0.24 SD | 0.11 SD |
+| Population studied | General population | Members of a specific group (patients, employees, students) | 0.17 SD | 0.10 SD |
+| Respondent's tie to the sponsor | No prior relationship | Prior relationship (e.g. existing customers, members) | 0.14 SD | 0.09 SD |
+| Survey mode | Interviewer-administered | Self-administered | 0.14 SD | 0.10 SD |
+
+The clearest pattern is question type: bias on attitudinal items ran more than twice as large as bias on behavioral or demographic ones, and it is the only contrast in the table significant at p < .01. That fits a simple story: when what's being asked is close to what makes someone want, or not want, to answer in the first place, non-response and the outcome end up correlated. A survey on political opinions is more exposed to this than a survey on age or height.
+
+One common hope is that bias cancels out once you stop looking at a single estimate and instead compare two groups, or track a change over time. Groves and Peytcheva checked this directly, comparing the bias of 117 subgroup-difference estimates (e.g. men vs. women, this year vs. last year) to the bias of the subgroup means that made them up. Only 41 of the 117 differences had smaller bias than their component means. Taking a difference does not launder away non-response bias.
+
+## How big is the gap likely to be, and how would you know?
+
+The trouble is structural: the bias depends on the average value among the people who didn't answer, and there's no way to measure that directly — it isn't in the data you collected. Every method for pinning it down brings in information from somewhere else.
+
+**Compare respondents to known frame or register data.** If the sampling frame carries variables for everyone (age, sex, region, sometimes register-linked income or education), compare the respondent distribution to the known population. It is cheap and routine, but it only sees the auxiliary variables you happen to have, and it detects bias in the outcome only to the extent the outcome is correlated with those variables. Being balanced on age does not mean being unbiased on health.
+
+We can show that limitation directly. Suppose the sampling frame also carries each person's age — a real register variable, correlated with health but far from a perfect stand-in for it. Under the health-related mechanism, we compare respondents to the population on the observable (age) and on the target (activity).
+
+```{r}
+#| label: frame-check
+
+population <- population |>
+  mutate(age = round(pmin(pmax(45 - 8 * health + rnorm(N, sd = 12), 18), 90)))
+
+resp <- population[runif(N) < population$p_related, ]
+
+frame_check <- tibble(
+  quantity = c("Mean age", "Mean activity"),
+  population = c(mean(population$age), mean(population$activity)),
+  respondents = c(mean(resp$age), mean(resp$activity))
+) |>
+  mutate(difference = respondents - population)
+
+frame_check
+```
+
+Respondents are only mildly younger than the population but substantially more active. A frame check on age alone would barely flag a problem, while the estimate you actually care about is off by `r round(mean(resp$activity) - mean(population$activity))` minutes. Worse, adjusting for the observable only removes the part of the bias that flows through it. Post-stratifying on age moves the estimate part of the way and then stops:
+
+```{r}
+#| label: poststratify
+
+pop_bands <- population |>
+  mutate(
+    band = cut(age, c(18, 30, 40, 50, 60, 70, 90), include.lowest = TRUE)
+  ) |>
+  count(band, name = "pop_n") |>
+  mutate(pop_prop = pop_n / sum(pop_n))
+
+ps_estimate <- resp |>
+  mutate(
+    band = cut(age, c(18, 30, 40, 50, 60, 70, 90), include.lowest = TRUE)
+  ) |>
+  group_by(band) |>
+  summarise(mean_activity = mean(activity), .groups = "drop") |>
+  left_join(pop_bands, by = "band") |>
+  summarise(est = weighted.mean(mean_activity, pop_prop)) |>
+  pull(est)
+
+tibble(
+  estimate = c("Truth", "Respondents (naive)", "Post-stratified on age"),
+  activity = c(true_activity, mean(resp$activity), ps_estimate)
+)
+```
+
+The residual gap survives because response depends on health, not just age. Weighting on observed variables removes non-response bias only under a missing-at-random assumption — that within the adjustment cells, responders and non-responders no longer differ. When response is driven by the outcome itself, no amount of weighting on background variables fixes it.
+
+**Follow up a sample of non-responders.** Chase a random subset of non-responders with extra effort and measure them directly. This is the only method that observes the gap rather than assuming it away, which makes it the most trustworthy — and the most expensive. A cheaper cousin compares early to late responders (the "continuum of resistance" idea, treating reluctant responders as stand-ins for non-responders), but Groves and Peytcheva (2008) found little empirical support for it: the bias in easy-to-reach and hard-to-reach respondents was often similar, so late responders are not reliable proxies.
+
+**Benchmark against a gold standard.** Compare your estimate to a high-quality probability survey or an administrative total for the same quantity. This validates one estimate at a time and inherits whatever bias the benchmark carries.
+
+The honest summary is that follow-up studies are the best evidence when you can afford them, frame and register comparisons are a useful but partial screen, and wave-based shortcuts rest on an assumption that often fails. For most estimates in most surveys you will have none of this, and even the meta-analytic evidence says the gap is both real and highly variable from one item to the next. That is the situation sensitivity analysis is built for.
+
+## Sensitivity analysis: reasoning without the missing data
+
+If the gap can't be measured, the next best thing is to be explicit about not knowing it: sweep it across a plausible range and check whether the conclusion actually depends on where in that range the truth falls. The respondent estimate and the response rate are both known; the only unknown is the size of the gap, which we express in standard-deviation units so it can be anchored to outside evidence.
+
+```{r}
+#| label: sensitivity-mean
+
+obs_activity <- mean(resp$activity)
+sigma_activity <- sd(population$activity)
+r_rate <- response_rate
+threshold <- 150 # physical-activity guideline (minutes/week)
+
+sens_mean <- tibble(gap_sd = seq(0, 0.5, by = 0.005)) |>
+  mutate(
+    gap = gap_sd * sigma_activity,
+    implied_true = obs_activity - (1 - r_rate) * gap
+  )
+```
+
+Using the subgroup breakdown above, typical gaps ran from about 0.1 SD up to roughly 0.24 SD for attitudinal items — a concrete anchor for that range. We shade that range and mark the physical-activity guideline of 150 minutes as the decision at stake: does the population meet it on average?
+
+```{r}
+#| label: fig-sensitivity-mean
+#| echo: false
+#| fig-cap: "Implied true mean activity as a function of the assumed responder–non-responder gap. Shaded band = empirically typical gap range (0.1–0.25 SD); dashed line = 150-minute guideline."
+
+ggplot(sens_mean, aes(gap_sd, implied_true)) +
+  annotate(
+    "rect",
+    xmin = 0.1,
+    xmax = 0.25,
+    ymin = -Inf,
+    ymax = Inf,
+    alpha = 0.12,
+    fill = color_primary
+  ) +
+  geom_line(color = color_primary, linewidth = 1) +
+  geom_hline(
+    yintercept = threshold,
+    linetype = "dashed",
+    color = color_reference
+  ) +
+  geom_hline(
+    yintercept = true_activity,
+    linetype = "dotted",
+    color = color_secondary
+  ) +
+  labs(
+    x = "Assumed responder–non-responder gap (SD units)",
+    y = "Implied true mean activity (minutes/week)"
+  )
+```
+
+Reading the curve against the threshold answers the question without ever measuring the non-responders. The gap that would pull the population mean down to the guideline is the tipping point:
+
+```{r}
+#| label: tipping-mean
+
+gap_tip_sd <- (obs_activity - threshold) / ((1 - r_rate) * sigma_activity)
+gap_tip_sd
+```
+
+The conclusion "the population clears the guideline" only flips if the gap exceeds `r round(gap_tip_sd, 2)` SD — well beyond the typical range — so it is robust to plausible non-response bias. The same machinery works for the percentage, with the gap in percentage points and the decision being whether smoking prevalence sits below a 25% target:
+
+```{r}
+#| label: sensitivity-pct
+
+obs_smoke <- mean(resp$smoker)
+sd_smoke <- sd(population$smoker)
+smoke_threshold <- 0.25
+
+sens_pct <- tibble(gap_pp = seq(0, 0.15, by = 0.005)) |>
+  mutate(implied_true = obs_smoke + (1 - r_rate) * gap_pp)
+```
+
+We shade the same typical-gap range and mark the 25% smoking-prevalence target as the decision at stake: does the population fall under it?
+
+```{r}
+#| label: fig-sensitivity-pct
+#| echo: false
+#| fig-cap: "Implied true smoking prevalence as a function of the assumed gap (responders smoke less than non-responders, in percentage points). Shaded band = typical gap range (0.1–0.25 SD); dashed line = 25% target; dotted line = true prevalence."
+
+ggplot(sens_pct, aes(gap_pp, implied_true)) +
+  annotate(
+    "rect",
+    xmin = 0.1 * sd_smoke,
+    xmax = 0.25 * sd_smoke,
+    ymin = -Inf,
+    ymax = Inf,
+    alpha = 0.12,
+    fill = color_primary
+  ) +
+  geom_line(color = color_primary, linewidth = 1) +
+  geom_hline(
+    yintercept = smoke_threshold,
+    linetype = "dashed",
+    color = color_reference
+  ) +
+  geom_hline(
+    yintercept = true_smoke,
+    linetype = "dotted",
+    color = color_secondary
+  ) +
+  scale_x_continuous(labels = scales::percent) +
+  scale_y_continuous(labels = scales::percent) +
+  labs(
+    x = "Assumed responder–non-responder gap (percentage points)",
+    y = "Implied true smoking prevalence"
+  )
+```
+
+The gap that would push smoking prevalence back up to the target is the tipping point:
+
+```{r}
+#| label: tipping-pct
+
+gap_tip_pp <- (smoke_threshold - obs_smoke) / (1 - r_rate)
+c(pp = gap_tip_pp, sd = gap_tip_pp / sd_smoke)
+```
+
+The respondent estimate of `r round(100 * obs_smoke)`% sits below the 25% target, but the conclusion flips once the gap reaches only `r round(100 * gap_tip_pp, 1)` percentage points — about `r round(gap_tip_pp / sd_smoke, 2)` SD, squarely inside the range of gaps routinely observed. So this conclusion is *fragile*: a modest, entirely plausible level of non-response bias is enough to overturn it, and in this simulation the true prevalence of `r round(100 * true_smoke)`% is in fact on the wrong side of the target. The sensitivity analysis does not tell you the true value, but it tells you which conclusions you can defend and which depend on assumptions you cannot check.
+
+The appeal of this approach is what it does not require. It needs no register linkage, no follow-up field effort, and no missing-at-random assumption. It asks only that you state a range for the gap and reason about it honestly, using the meta-analytic evidence above as a starting point.
+
+## A caveat: this page is only about bias
+
+Everything above concerns bias — whether the respondent estimate is systematically off-target. Non-response can also affect precision, independently of bias: a mechanism that over-samples both extremes of the outcome and under-samples the middle (a symmetric U-shape, say) can leave the mean unbiased while still inflating its variance, so the estimate becomes noisier even though it stays centered on the right value. Meng's identity, and everything built on it here, is silent on this — it quantifies bias only. Precision under non-response is a separate problem, not yet covered on this page.
