@@ -35,20 +35,20 @@ Quarto source with executable R/Python chunks. Rendered to `.md` by `scripts/ren
 Run all stale files:
 
 ```bash
-npm run render
+pnpm run render
 ```
 
 Run a single file:
 
 ```bash
-npm run render -- content/path/to/file.qmd
+pnpm run render -- content/path/to/file.qmd
 ```
 
 ## Adding a page
 
 1. Create `content/<section>/<topic>/index.md` (prose) or `index.qmd` (code).
 2. Add the path to `_nav.yml` under the appropriate group — routes are driven entirely by this file.
-3. For `.qmd` files, run `npm run render` to produce the `.md` Astro reads.
+3. For `.qmd` files, run `pnpm run render` to produce the `.md` Astro reads.
 
 Frontmatter fields:
 
@@ -111,8 +111,8 @@ Keys are detected automatically (letters followed by a 4-digit year). Anything e
 ## Development
 
 ```bash
-npm install
-npm run dev      # start Astro dev server
-npm run build    # production build
-npm run render   # render all stale .qmd files
+pnpm install
+pnpm run dev      # start Astro dev server
+pnpm run build    # production build
+pnpm run render   # render all stale .qmd files
 ```

@@ -38,7 +38,7 @@ Routes are driven entirely by `_nav.yml` — a file not listed there won't appea
 
 ### Step 3: For `.qmd` files — render to `.md`
 
-Run `npm run render` (or `npm run render -- content/path/to/file.qmd` for a single file) to execute R code and produce the `.md` that Astro reads. The user does this; Claude writes the `.qmd`.
+Run `pnpm run render` (or `pnpm run render -- content/path/to/file.qmd` for a single file) to execute R code and produce the `.md` that Astro reads. The user does this; Claude writes the `.qmd`.
 
 ## Content Format
 
