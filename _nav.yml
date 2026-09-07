@@ -36,6 +36,7 @@
         - path: methodology/translation/trapd
         - path: methodology/translation/translation-validation
         - path: methodology/translation/machine-translation
+        - path: methodology/translation/cross-language-string-comparison
 
 - group: Data Analysis
   items:

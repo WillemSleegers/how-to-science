@@ -276,13 +276,38 @@ CIDEr scores image captions against a set of reference captions, weighting n-gra
 
 ## Embedding
 
-All the metrics above measure surface overlap: they compare the actual characters or words present in two strings. A paraphrase that conveys the same meaning in entirely different words scores poorly on every one of them. Embedding-based metrics compare meaning instead. A language model reads each string and produces a list of numbers that encode what it means; strings that mean similar things end up with similar numbers. Two metrics build on this in different ways. A whole-string cosine similarity pools each string into a single vector and measures how close the two vectors are. BERTScore keeps one vector per token and matches the tokens of one string against the other.
+Embedding-based metrics compare meaning rather than wording. A language model turns text into lists of numbers, arranged so that text meaning similar things gets similar lists, and the metric scores a pair by comparing their lists. A paraphrase built from different words can therefore score high even where the character and word metrics have nothing to count.
 
-Both metrics need a model that produces these embeddings. In `ditto`, the embeddings come from a local `llama.cpp` server run with `--pooling none`, which returns one vector per token. The examples below use `bge-m3`, a multilingual embedding model.
+Those lists come one per token rather than one per string, so each string arrives as one list for every token in it. Collapsing them into a single list leaves one comparison to settle a pair, and no record of which token contributed what. Keeping them and matching each token to its closest counterpart in the other string holds on to that record, at a cost in time and storage that grows with the length of the strings. Each of the two metrics takes one of these routes.
 
 ### Whole-string cosine
 
-`cosine_similarity()` collapses each string into a single vector and returns the cosine between the two. The server returns per-token vectors, so the pooling into one vector happens in R, set by the `pooling` argument. The setting must match how the model was trained: `bge-m3` uses the leading token's vector, selected with `pooling = "cls"`.
+Whole-string cosine scores a pair by the angle between two vectors, one per string. Getting to one vector per string takes a step first, since the model returns one per token. Combining them into one is called pooling. Mean pooling averages the token vectors element by element, so every token contributes equally to every number in the result. CLS pooling keeps one token's vector and discards the rest.
+
+```{r}
+#| label: pooling-toy
+# stand-in for the token vectors of "how much do you agree";
+# bge-m3 returns 1024 numbers per token, not 4
+tokens <- rbind(
+  "<s>" = c(0.31, -0.12, 0.44, 0.05),
+  "how" = c(0.02, 0.61, -0.23, 0.18),
+  "much" = c(-0.15, 0.41, 0.12, 0.37),
+  "do" = c(0.44, -0.31, 0.08, -0.22),
+  "you" = c(0.19, 0.27, -0.05, 0.41),
+  "agree" = c(-0.28, 0.14, 0.55, 0.09)
+)
+
+round(colMeans(tokens), 2) # mean pooling
+tokens["<s>", ] # CLS pooling
+```
+
+Both forms collapse the matrix to four numbers: mean pooling by taking the column means, CLS pooling by taking the first row and discarding the other five.
+
+The token in that first row is one the tokenizer inserts rather than one it split off the text. Because it goes in front of every input regardless of the text, its starting vector is the same for every string. Attention then rewrites every row of that matrix, layer by layer, as a mixture of all the rows. The first row is rewritten like any other, so whatever distinguishes one string's from another's came from the text's own tokens.
+
+Nothing so far makes the first row a better summary of the string than the average of all six. Training is the difference: an embedding model has its pooling form fixed before training starts, and the loss is computed through that form, scoring pairs on whatever it returns and adjusting the weights until matching pairs score high and mismatched pairs low. The other form returns a vector the loss never touched, so nothing ever shaped it. Pooling has to match the model for that reason, and `bge-m3` was trained with CLS pooling.
+
+The angle comes from the same formula as the [character-count cosine](#cosine-similarity) above: the dot product of the two vectors divided by the product of their lengths. Dividing by the lengths leaves direction and drops magnitude, which suits an embedding. Training arranges the vectors by direction, pulling pairs that mean the same thing to point the same way and pushing everything else apart.
 
 ```{r}
 #| label: cosine-emb
@@ -301,11 +326,17 @@ cosine_similarity(
 #> [1] 0.53
 ```
 
-The paraphrase scores 0.87 and the unrelated question 0.53. The surface metrics earlier on this page give the paraphrase a low score, because it shares few words with the reference; the embedding score reflects their shared meaning.
+The paraphrase scores 0.87 and the unrelated question 0.53. The two questions have only "do you agree" in common, so the surface metrics score the pair far lower; CHRF gives it 0.43. The embedding score reflects the meaning the questions share rather than their wording.
+
+That 0.53 is the score this model gives text with no relationship at all, so a cosine on embeddings means something only next to other scores from the same model.
 
 ### BERTScore
 
-BERTScore keeps the per-token vectors rather than pooling them. It embeds each token in the context of its sentence, matches every candidate token to its most similar reference token, and reports precision, recall, and their harmonic mean. Precision measures match quality from the candidate's side, recall from the reference's side.
+BERTScore keeps the per-token vectors rather than pooling them, which lets it compare the two strings piece by piece. Each token is embedded in the context of its sentence, so "agree" in one question and "agree" in the other carry vectors shaped by the words around them rather than one fixed vector each.
+
+Every token in one string is compared against every token in the other, using the same cosine as above, and each token keeps its single best match. Matches are picked independently, so two tokens can both claim the same partner.
+
+Scoring in one direction gives an incomplete picture, which is why the result has three parts. Precision averages the match scores over the candidate's tokens and recall over the reference's, so a candidate that adds material lowers precision while one that leaves material out lowers recall. The f1 is their harmonic mean, which stays low unless both are high.
 
 ```{r}
 #| label: bertscore
@@ -322,7 +353,9 @@ The paraphrase scores 0.93 and the unrelated question 0.75. Both are high: even 
 
 ### Calibrating BERTScore
 
-`bertscore_baseline()` estimates the score the model assigns to unrelated text by averaging over many random pairs of distinct sentences. Passing that baseline to `bertscore()` rescales each score as (x − baseline) / (1 − baseline), mapping the unrelated floor to 0 while leaving a perfect match at 1.
+The 0.75 on unrelated text is the model's floor, not a sign the two questions have something in common. A model's token vectors occupy a narrow region of the space available to them rather than spreading through it, so any two tokens point in broadly similar directions and every cosine between them starts well above 0. The floor sits wherever a particular model puts it.
+
+Measuring the floor turns the raw scores into something usable. `bertscore_baseline()` draws 400 random pairs from a set of sentences known to be unrelated, scores each pair, and averages the results, giving the score the model assigns to no relationship at all. Passing that baseline to `bertscore()` rescales each score as (x − baseline) / (1 − baseline), which puts unrelated text at 0 and leaves a perfect match at 1. Precision, recall, and f1 each get their own baseline and are rescaled separately.
 
 ```{r}
 #| label: bertscore-baseline
@@ -345,73 +378,21 @@ bertscore(
 
 After rescaling, the paraphrase stays at 0.80 while the unrelated question drops to 0.29, a separation the raw scores hid. The baseline is specific to the model and the language and should be estimated from text representative of the comparison.
 
-### Matching across languages
-
-Because `bge-m3` is multilingual, with support for over 100 languages, the embedding metrics recognise a paraphrase across languages where surface metrics find no word overlap, as in this comparison of an English question with its Dutch equivalent:
-
-```{r}
-#| label: multilingual
-#| eval: false
-bertscore("to what extent do you agree", "in hoeverre bent u het eens")[["f1"]]
-#> [1] 0.91
-cosine_similarity(
-  "to what extent do you agree",
-  "in hoeverre bent u het eens",
-  pooling = "cls"
-)
-#> [1] 0.887
-```
-
-Both score the cross-lingual pair almost as high as an English paraphrase.
-
 ### Other embedding metrics
 
-A few other embedding-based approaches solve the same problem as whole-string cosine and BERTScore. Their tradeoffs mostly explain why they see less use today.
+A few other embedding-based approaches solve the same problem as whole-string cosine and BERTScore.
 
-Word Mover's Distance (WMD) frames similarity as a transport problem: each word in a string is placed at its position in embedding space, and WMD finds the minimum total cost to move every word in the candidate to the nearest word in the reference. Because the cost depends on how close word embeddings are rather than whether words are identical, WMD handles paraphrases without requiring exact matches: "car" and "automobile" are close in embedding space, so using one where the reference uses the other incurs a low transport cost. WMD relies on static word embeddings such as GloVe or Word2Vec, where each word maps to a single fixed vector regardless of context, so "bank" gets the same vector in "river bank" and "bank account". It is also expensive: finding the optimal transport plan scales poorly with string length compared to cosine similarity or greedy token matching.
+Word Mover's Distance (WMD) frames similarity as a transport problem: each word in a string is placed at its position in embedding space, and WMD finds the minimum total cost to move every word in the candidate to the nearest word in the reference. Because the cost depends on how close word embeddings are rather than whether words are identical, WMD handles paraphrases without requiring exact matches: "car" and "automobile" are close in embedding space, so using one where the reference uses the other incurs a low transport cost.
 
-MoverScore applies the same transport idea using contextual BERT embeddings instead of static word vectors, which removes the fixed-vector limitation. In practice, though, MoverScore and BERTScore perform similarly: matching each token to its single best counterpart, as BERTScore does, captures most of what the optimal transport plan adds, at a fraction of the computational cost. That is why BERTScore, not MoverScore, appears in the case study below.
+Two things limit it. WMD relies on static word embeddings such as GloVe or Word2Vec, where each word maps to a single fixed vector regardless of context, so "bank" gets the same vector in "river bank" and "bank account". It is also expensive: finding the optimal transport plan scales poorly with string length compared to cosine similarity or greedy token matching.
+
+MoverScore applies the same transport idea using contextual BERT embeddings instead of static word vectors, which removes the fixed-vector limitation. In practice, though, MoverScore and BERTScore perform similarly: matching each token to its single best counterpart, as BERTScore does, captures most of what the optimal transport plan adds, at a fraction of the computational cost.
 
 MEANT 2.0 and YiSi-1 take a different approach, scoring similarity from shallow semantic parses (who did what to whom) built on top of word embeddings, rather than from token-level matching. They correlate well with human judgment in evaluation studies but need a semantic role labeler for each language, which most languages don't have, so they see little practical use outside a few well-resourced ones.
 
 ## Learned metrics
 
 Learned metrics fit a model on human similarity judgments and predict a score directly, rather than applying a fixed rule. BEER combines character n-grams and word bigrams in a regression; BLEND combines predictions from around thirty existing metrics; RUSE combines several pretrained sentence embedding models. All three need annotated training data for the domain they are applied to and generalize poorly outside it, which makes them a poor fit for a one-off comparison task. None has an R implementation.
-
-## Case study: survey question
-
-The reference is a survey question, and the four variants range from near-identical wording to entirely unrelated content. Before computing any metric, the strings are cleaned (lowercased, punctuation stripped) so that surface differences do not distort the scores.
-
-```{r}
-#| label: data
-reference <- clean("To what extent do you agree with the following statements?")
-
-variants <- tribble(
-  ~label           , ~text                                                       ,
-  "Near-identical" , "To what extent do you agree with the following statement?" ,
-  "Paraphrase"     , "How much do you agree with each of the statements below?"  ,
-  "Different"      , "How satisfied are you with the service you received?"      ,
-  "Unrelated"      , "What is your highest level of education completed?"
-) |>
-  mutate(text = clean(text))
-```
-
-The table below shows all six metrics applied to the four variants. `compare_strings()` computes the surface metrics and BLEU from the cleaned text directly, and adds the two embedding columns when `bert = TRUE`:
-
-```{r}
-#| label: case-study
-#| eval: false
-compare_strings(variants$text, reference, bert = TRUE, pooling = "cls") |>
-  mutate(label = variants$label, .before = 1) |>
-  select(label, levenshtein, jaccard, cosine, bleu, bertscore_f1, cosine_emb)
-```
-
-```{r}
-#| label: case-study-table
-#| echo: false
-#| message: false
-read_csv("case-study-metrics.csv")
-```
 
 ### Choosing a metric
 
@@ -439,37 +420,7 @@ None of these surface metrics captures meaning. When paraphrasing is expected, s
 
 Between the two embedding metrics, whole-string cosine is cheaper: it pools each string into a single vector and compares two numbers. BERTScore keeps one vector per token and matches them individually, which captures partial overlap that whole-string pooling can wash out, at the cost of comparing every token pair instead of two vectors. Unless the strings are long enough that partial matches matter, whole-string cosine is the more practical default.
 
-## Language considerations
-
-The metrics on this page were developed primarily with English in mind. BLEU needs word tokens, so it tokenizes correctly in languages where words are separated by spaces; languages without space-delimited words, such as Chinese or Japanese, require a dedicated tokenizer before it can be applied. Levenshtein, Jaccard, and cosine operate on individual characters instead, so word boundaries don't affect them either way. Within space-delimited languages, two features reduce metric reliability: morphological richness and diacritics.
-
-### Morphological richness
-
-Morphology refers to how much a language varies the surface form of a word to express grammatical meaning. In English, a verb has a small number of forms: *walk*, *walks*, *walked*, *walking*. In Turkish, the same root can produce hundreds of forms through suffixation: *evlerinden* ("from their houses") is a single token built from *ev* ("house") plus suffixes for plurality, possession, and case. Arabic works similarly, combining a consonantal root with different vowel patterns to produce words with related but distinct meanings.
-
-BLEU is most affected by morphological richness, because it matches exact word tokens. When two questions express the same idea with different inflected forms, the word tokens may share nothing even though the meaning is the same, so BLEU's n-gram precision drops: bigrams and trigrams in the candidate do not appear verbatim in the reference.
-
-Levenshtein, Jaccard, and cosine are less affected, because as used on this page all three operate on individual characters rather than words. Shared character sequences still contribute to the score even when inflectional suffixes differ. The scores will underestimate similarity, but less so than a word-level metric like BLEU.
-
-Semantic similarity is the most robust to morphological variation. Different surface forms of the same concept are mapped to nearby vectors, so a morphologically varied paraphrase scores similarly to one with identical word forms.
-
-### Diacritics
-
-Diacritics are marks attached to base letters to indicate pronunciation. When they are inconsistently present across texts, surface metrics treat the same word as two different strings. Polish diacritics appear consistently in standard written text, so the issue mainly arises when comparing across sources with inconsistent encoding. Arabic vowel markers are optional and frequently omitted, meaning the same word can appear with or without them across different sources.
-
-Levenshtein counts each diacritic as a character, so a word written with and without diacritics has a non-zero distance. Jaccard and cosine are similarly affected: the character set or frequency vector shifts when diacritical characters appear or disappear. BLEU is affected at the token level: a diacritised and an undiacritised form of the same word will not match.
-
-When texts are inconsistently diacritised, stripping diacritics before any comparison avoids this. For Arabic:
-
-```{r}
-#| label: arabic-clean
-#| eval: false
-strip_arabic_diacritics <- function(x) {
-  str_remove_all(x, "[ً-ٰٟ]")
-}
-```
-
-Semantic similarity is largely robust to diacritics. Embedding models are trained on text with both diacritised and undiacritised forms and typically map both variants to nearby vectors.
+All of these metrics were developed with English in mind. [Cross-language string comparison](../../methodology/translation/cross-language-string-comparison/) covers how they behave on languages without space-delimited words, on morphologically rich languages, and on text that is inconsistently diacritised.
 
 ## Item-level vs. document-level
 
