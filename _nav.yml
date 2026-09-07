@@ -29,6 +29,7 @@
     - title: AI in Research
       items:
         - path: methodology/ai/basics
+        - path: methodology/ai/embeddings
         - path: methodology/ai/synthetic-respondents
         - path: methodology/ai/llm-determinism
     - title: Translation
@@ -63,6 +64,7 @@
     - title: Representativeness
       items:
         - path: statistics/representativeness/non-response
+        - path: statistics/representativeness/r-indicator
         - path: statistics/representativeness/survey-estimation
     - title: Meta-Analysis
       items:
