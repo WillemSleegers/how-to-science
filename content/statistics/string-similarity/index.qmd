@@ -16,13 +16,15 @@ library(ditto)
 options(digits = 2)
 ```
 
-String similarity metrics reduce the comparison between two pieces of text to a single number, making it possible to rank, filter, or aggregate comparisons at scale. Common use cases include comparing survey responses across time points, detecting duplicate records, and evaluating translations.
+String similarity metrics reduce the comparison between two pieces of text to a single number, making it possible to rank, filter, or aggregate comparisons at scale. 
 
 These metrics fall into three categories, distinguished by what counts as similar. Edit distance metrics count the insertions, deletions, and substitutions needed to turn one string into the other, whether applied character by character or word by word. n-gram metrics don't count edits at all: they ignore order and position entirely and instead compare which character or word sequences the two strings have in common. Embedding-based metrics set aside the surface text and compare the meaning a language model assigns to each string.
 
-The `stringdist` package implements the edit-distance and n-gram metrics; the `ditto` package implements BLEU, CHRF, ROUGE, TER, METEOR, and the embedding-based metrics. A few more peripheral metrics have no R implementation and are described without code.
+The examples below show how to compute various metrics in R, using the `stringdist` package and the development version of the `ditto` package. A few more peripheral metrics have no R implementation and are described without code.
 
 ## Edit distance
+
+Any string can be turned into any other by a series of small changes: inserting a character, deleting one, or replacing one with another. An edit distance is the number of changes that takes. Two strings that are nearly the same need only a few, while two with nothing in common need about as many changes as the longer one has characters, so a lower count means a more similar pair.
 
 ### Levenshtein similarity
 
@@ -47,38 +49,9 @@ tribble(
   mutate(similarity = stringsim(a, b, method = "lv"))
 ```
 
-### TER
+### Other character-level metrics
 
-TER (Translation Edit Rate) applies edit distance at the word level rather than the character level. The count of word-level edits needed to turn the candidate into the reference is divided by the number of reference words. Unlike Levenshtein similarity, TER is not bounded between 0 and 1: a score above 1 is possible when the candidate requires more edits than the reference has words. TER is common in machine translation evaluation.
-
-Take the reference "to what extent do you agree with the statement," nine words long, against the candidate "to what extent do you agree with this statement." The two differ in exactly one position: "this" where the reference has "the." That single substitution is the only edit needed, so TER = 1/9 ≈ **0.11**.
-
-The full metric also treats moving a block of words to a different position as a single edit (a "shift"), found by a heuristic search, since finding the optimal set of shifts exactly is computationally intractable. `ditto`'s `ter()` skips that search and counts only insertions, deletions, and substitutions, which makes it equivalent to word error rate rather than true TER.
-
-Swapping two adjacent words in the same reference shows the cost of that omission concretely. The candidate "what to extent do you agree with the statement" swaps the reference's first two words. A shift would move "what" one position to the left, past "to," at a cost of one edit, so true TER would score this the same as the single substitution above: 1/9 ≈ 0.11. Without a shift operation, each position has to be corrected on its own instead: "what" becomes "to" and "to" becomes "what," two substitutions, so `ter()` scores it 2/9 ≈ **0.22**, twice as high.
-
-The table below applies TER to the same four candidates used throughout this page, from identical to entirely unrelated:
-
-```{r}
-#| label: ter-intro
-ref_ter <- "to what extent do you agree with the statement"
-
-tribble(
-  ~candidate                                        , ~note              ,
-  "to what extent do you agree with the statement"  , "identical"        ,
-  "to what extent do you agree with this statement" , "one word differs" ,
-  "how much do you agree with the statement"        , "paraphrase"       ,
-  "what is your date of birth"                      , "unrelated"
-) |>
-  mutate(ter = map_dbl(candidate, ter, reference = ref_ter)) |>
-  select(candidate, note, ter)
-```
-
-Unlike the 0–1 surface metrics, TER only reaches 0 for an identical match and grows without bound as edits pile up: the unrelated candidate needs almost one edit per reference word.
-
-### Other edit-distance metrics
-
-`stringdist` implements several other edit-distance metrics. Each solves a narrower problem well, but none adds much for comparing open-ended text.
+Several other edit-distance metrics count character-level edits, as Levenshtein does, and each adds an assumption that Levenshtein does not make: that differences come from swapped adjacent characters, that the two strings are the same length, that a shared start counts for more than a shared ending, or that substitutions should cost double. Each assumption pays off in the setting it was built for, such as typo correction, fixed-format codes, or name matching. When differences can fall anywhere, none of them buys anything over plain Levenshtein.
 
 Optimal string alignment (OSA) extends Levenshtein by treating a transposition (swapping two adjacent characters) as a single edit rather than two substitutions: `"teh"` is one transposition from `"the"`, so OSA assigns it a distance of 1 where Levenshtein assigns 2. Each character position can only be involved in one edit, so cascading transpositions still require multiple steps. Damerau-Levenshtein lifts that restriction and allows cascading transpositions; the two metrics agree on most inputs and only diverge on strings where the same character would need to be involved in multiple edits. Available as `method = "osa"` and `method = "dl"`.
 
@@ -88,15 +61,54 @@ LCS distance allows only insertions and deletions, not substitutions, so a singl
 
 Jaro-Winkler counts how many characters in one string appear within a matching window of the other, then adds a bonus when the two strings share an identical prefix. That prefix weighting makes it a common choice for matching personal names, where a shared start ("Jon", "Jonathan") is a stronger signal than a shared ending, but it adds little when comparing full sentences or paragraphs, where prefix position carries no special meaning. Available as `method = "jw"`.
 
+### WER
+
+Word error rate (WER) applies edit distance at the word level rather than the character level. The count of word-level edits needed to turn the candidate into the reference is divided by the number of reference words. Take the reference "to what extent do you agree with the statement," nine words long, against the candidate "to what extent do you agree with this statement." The two differ in exactly one position: "this" where the reference has "the." That single substitution is the only edit needed, so WER = 1/9 ≈ **0.11**.
+
+Levenshtein similarity divides by the longer of the two strings, which bounds it between 0 and 1. WER divides by the reference, whichever string is longer, so a candidate that needs more edits than the reference has words scores above 1. Scoring the candidate "to what extent do you agree with the statement" against the three-word reference "do you agree" takes six insertions, so WER = 6/3 = **2**.
+
+That difference comes from the fields the two metrics were built for, not from characters versus words. `stringdist`'s Levenshtein similarity comes from record linkage, where two entries are matched against each other and neither is the correct one, so the denominator has to treat both the same. WER comes from speech recognition, where there is always a reference transcript, and dividing by it is what lets errors be added up across many sentences.
+
+Neither pairing is forced. Character-level edits can be divided by the reference length just as well: `stringsim()` has no option for it, but `stringdist()` returns the raw distance, which you can normalize yourself. The question to ask is whether the two strings are peers or one is the standard the other should match. 
+
+### TER
+
+TER (Translation Edit Rate) adds one operation to word error rate: moving a contiguous block of words to a different position counts as a single edit, called a shift, no matter how far the block moves or how many words it contains. Take the reference "for each statement indicate how strongly you agree" against the candidate "indicate how strongly you agree for each statement," which says the same thing with the opening phrase moved to the end. That move is one shift, so TER = 1/8 ≈ **0.13**. Without shifts, "for each statement" has to be deleted from the front and inserted again at the end, six edits rather than one, which `wer()` scores as 6/8 = **0.75**.
+
+A candidate can usually be reordered in many different ways, and finding the combination of shifts that reaches the reference in the fewest edits would mean checking an unmanageable number of them. Implementations settle for a good-enough answer instead: apply whichever single shift lowers the edit count the most, then look again, and stop once no shift lowers it further. That is not guaranteed to find the smallest possible number of edits, and implementations do not all search in the same way, so the same pair can score differently depending on the tool.
+
+The table below applies both metrics to the four candidates used throughout this page, plus a reordered candidate:
+
+```{r}
+#| label: wer-ter-intro
+ref_ter <- "to what extent do you agree with the statement"
+
+tribble(
+  ~candidate                                        , ~note              ,
+  "to what extent do you agree with the statement"  , "identical"        ,
+  "to what extent do you agree with this statement" , "one word differs" ,
+  "with the statement to what extent do you agree"  , "reordered"        ,
+  "how much do you agree with the statement"        , "paraphrase"       ,
+  "what is your date of birth"                      , "unrelated"
+) |>
+  mutate(
+    wer = map_dbl(candidate, wer, reference = ref_ter),
+    ter = map_dbl(candidate, ter, reference = ref_ter)
+  ) |>
+  select(candidate, note, wer, ter)
+```
+
+The two metrics agree everywhere except the reordered candidate, where WER charges a substitution for each displaced word while TER charges a single shift. 
+
 ## n-gram
+
+A second way to compare two strings is to cut both into small pieces and count the pieces they have in common. Each piece is n consecutive characters or words, called an n-gram: "agree" cut into pieces of three gives "agr", "gre", "ree". Nothing is aligned and nothing is turned into anything else, so a piece counts wherever it appears. That makes the comparison indifferent to order, except for the order held inside each piece.
 
 ### Jaccard similarity
 
-Levenshtein is sensitive to the exact sequence of characters. Jaccard takes a different approach: it ignores order and frequency entirely and compares only which characters the two strings have in common.
+Jaccard ignores how often each piece appears, so a string becomes the set of distinct pieces it contains. By default the pieces are single characters, and `stringsim()`'s `q` argument sets how many characters each piece holds. The similarity is the size of the intersection divided by the size of the union: the pieces present in both strings, divided by all distinct pieces across both. Identical sets score 1, and strings sharing no pieces score 0.
 
-Each string is reduced to a set of unique characters. Jaccard similarity is the size of the intersection divided by the size of the union (the characters present in both strings divided by all distinct characters across both strings). If two strings have the same character set, the score is 1. If they share no characters, it is 0.
-
-Take `"yes"` and `"yet"`, for example. Their character sets are {y, e, s} and {y, e, t} (3 distinct characters each). The intersection is {y, e} (2 characters). The union is all 4 distinct characters across both: {y, e, s, t}. The similarity score 2/4 = **0.5**.
+Take `"yes"` and `"yet"` at `q = 1`, where each piece is a single character. Their sets are {y, e, s} and {y, e, t} (3 pieces each). The intersection is {y, e} (2 pieces). The union is all 4 distinct pieces across both: {y, e, s, t}. The similarity score 2/4 = **0.5**.
 
 ```{r}
 #| label: jaccard-intro
@@ -109,10 +121,13 @@ tribble(
   "neither agree nor disagree" , "disagree nor agree neither" , "same characters, different order" ,
   "strongly strongly agree"    , "strongly agree"             , "repetition ignored"
 ) |>
-  mutate(similarity = stringsim(a, b, method = "jaccard"))
+  mutate(
+    q1 = stringsim(a, b, method = "jaccard"),
+    q3 = stringsim(a, b, method = "jaccard", q = 3)
+  )
 ```
 
-Because only the character set matters, `"neither agree nor disagree"` and `"disagree nor agree neither"` are treated as identical, since they contain exactly the same characters. Jaccard also ignores repetition: "strongly" appearing twice contributes the same as once.
+At `q = 1` only the character set matters, so `"neither agree nor disagree"` and `"disagree nor agree neither"` come out identical, and "strongly" appearing twice counts the same as once. Three-character pieces span word boundaries, so they change when words move. "nor disagree" contributes `"r d"` and `" di"`, and both disappear once the words are rearranged, which is why the reordered pair no longer scores 1. Repetition itself is still discarded either way, since a set records which pieces occur and never how many times.
 
 ### Cosine similarity
 
@@ -136,11 +151,11 @@ tribble(
 
 ### BLEU score
 
-Levenshtein, Jaccard, and cosine are general-purpose string comparison tools. BLEU (Bilingual Evaluation Understudy) was designed specifically for evaluating translations. Rather than comparing strings character-by-character, BLEU measures how much of the candidate's word sequences appear in the reference.
+BLEU (Bilingual Evaluation Understudy) cuts both strings into pieces of consecutive words and measures the fraction of the candidate's pieces that turn up in the reference. Measuring in that direction makes BLEU a precision score: it asks how much of the candidate is in the reference, not how much of the reference the candidate covers. It was built for evaluating machine translation, where the candidate is a system's output and the reference a human translation.
 
-BLEU combines three ideas. First, *n-gram precision*: it checks not just whether individual words match, but whether consecutive word sequences match, including pairs (bigrams), triples (trigrams), and longer sequences. Matching longer sequences is a stronger signal than matching single words, because the candidate would have to produce multiple words in exactly the right order. The standard implementation uses up to 4-grams. Second, *clipping*: each reference word can only be credited once, preventing a candidate that repeats a single word from scoring artificially high. Third, a *brevity penalty*: candidates shorter than the reference are penalized, since short strings have fewer n-grams to get wrong. For short strings, `max_n` is capped at the length of the shorter string, so a two-word label like "completely agree" is scored on unigrams and bigrams, not penalized for lacking 4-grams.
+BLEU combines three ideas. First, *n-gram precision*: it checks matches at several lengths, from single words (unigrams) to pairs (bigrams), triples (trigrams), and longer sequences. Matching longer sequences is a stronger signal than matching single words, because the candidate would have to produce multiple words in exactly the right order. The standard implementation uses up to 4-grams. Second, *clipping*: each reference word can only be credited once, preventing a candidate that repeats a single word from scoring artificially high. Third, a *brevity penalty*: candidates shorter than the reference are penalized, since short strings have fewer n-grams to get wrong. For short strings, `max_n` is capped at the length of the shorter string, so a two-word label like "completely agree" is scored on unigrams and bigrams, not penalized for lacking 4-grams.
 
-The `bleu()` function from `ditto` takes a candidate string and a reference and returns a score between 0 and 1. Four candidates, ranging from near-identical to unrelated, scored against the same reference:
+The `bleu()` function from `ditto` takes a candidate string and a reference and returns a score between 0 and 1; the table below shows several examples.
 
 ```{r}
 #| label: bleu-intro
@@ -157,61 +172,13 @@ tribble(
   select(candidate, note, bleu)
 ```
 
-On sentence-level comparisons, scores are noisier and harder to interpret than on full documents because there are fewer n-grams to aggregate over.
-
-### METEOR
-
-METEOR addresses two limitations of BLEU. First, BLEU measures only n-gram precision: what fraction of the candidate's words appear in the reference, without considering recall. A candidate that covers only part of the reference content can score well on BLEU as long as what it does say is accurate. METEOR computes an F-score over unigrams, combining precision and recall, then applies a fragmentation penalty when the matching words are scattered rather than contiguous.
-
-Second, BLEU requires exact word matches. METEOR extends matching to word stems and synonyms: "walking" matches "walk", and a synonym from an external lexicon counts as a match. This generally produces better correlation with human judgments than BLEU, but it requires external resources, a stemmer and a synonym lexicon, which limits full support to five languages.
-
-`ditto`'s `meteor()` covers the exact-match and stem-matching stages only; it omits synonym matching, since that needs a WordNet installation available for only a handful of languages. The table below scores it against the same four candidates used throughout this page:
-
-```{r}
-#| label: meteor-intro
-ref_meteor <- "to what extent do you agree with the statement"
-
-tribble(
-  ~candidate                                        , ~note              ,
-  "to what extent do you agree with the statement"  , "identical"        ,
-  "to what extent do you agree with this statement" , "one word differs" ,
-  "how much do you agree with the statement"        , "paraphrase"       ,
-  "what is your date of birth"                      , "unrelated"
-) |>
-  mutate(meteor = map_dbl(candidate, meteor, reference = ref_meteor)) |>
-  select(candidate, note, meteor)
-```
-
-The fragmentation penalty keeps even the identical candidate just under 1: matching every word in one contiguous run still costs a small penalty that only vanishes as the sentence gets longer.
-
-### CHRF
-
-CHRF (character n-gram F-score) computes precision and recall over character n-grams rather than word n-grams, averaged over every order from 1 up to 6 characters, the standard CHRF setting. Because character sequences are shared across inflected forms of a word, CHRF handles morphological variation better than BLEU: a candidate that says "walking" where the reference says "walked" shares the character sequence "walk" and scores higher on CHRF than on BLEU. CHRF++ extends the metric by also counting word bigrams.
-
-`ditto`'s `chrf()` computes this, scored against the same four candidates used throughout this page:
-
-```{r}
-#| label: chrf-intro
-ref_chrf <- "to what extent do you agree with the statement"
-
-tribble(
-  ~candidate                                        , ~note              ,
-  "to what extent do you agree with the statement"  , "identical"        ,
-  "to what extent do you agree with this statement" , "one word differs" ,
-  "how much do you agree with the statement"        , "paraphrase"       ,
-  "what is your date of birth"                      , "unrelated"
-) |>
-  mutate(chrf = map_dbl(candidate, chrf, reference = ref_chrf)) |>
-  select(candidate, note, chrf)
-```
-
-CHRF scores every non-identical candidate here higher than BLEU does on the same pair, because character overlap survives in places where whole words differ. Even the unrelated candidate shares occasional letters with the reference, so its score does not reach 0.
+BLEU is a poor fit for strings only a few words long. On a two-word item like "completely agree", the score is 1 for an exact match and 0 for anything else, since one differing word leaves no matching bigram. Capping max_n avoids penalizing such an item for lacking 4-grams, but the score still rests entirely on that one bigram. 
 
 ### ROUGE
 
-ROUGE-n is the recall-oriented counterpart to BLEU, computed at a chosen n-gram order: ROUGE-1 counts single words (unigrams), ROUGE-2 counts word pairs (bigrams), and so on. Where BLEU asks what fraction of the candidate's n-grams appear in the reference, ROUGE-n asks what fraction of the reference's n-grams appear in the candidate. A short candidate can score well on BLEU by being precise while missing most of the reference content; ROUGE-n penalizes that.
+ROUGE-n is the recall-oriented counterpart to BLEU, computed at a chosen n-gram order: ROUGE-1 counts single words (unigrams), ROUGE-2 counts word pairs (bigrams), and so on. ROUGE-n asks the reverse: what fraction of the reference's n-grams appear in the candidate. BLEU's brevity penalty docks a candidate for being short, but nothing in BLEU says which reference content is missing. ROUGE-n measures that directly.
 
-ROUGE-L replaces n-gram counts with the longest common subsequence, the same alignment idea behind LCS distance above, but applied to whole words instead of characters and used as a match count rather than an edit count. Two strings that share a long common subsequence score high even when the matching tokens are not contiguous, making ROUGE-L less sensitive to exact phrasing than ROUGE-n.
+ROUGE-L replaces n-gram counts with the longest common subsequence: the longest set of words both strings contain in the same order, ignoring anything in between. Five words of "do you agree with the statement" survive inside "do you personally agree with this statement", in order, split up by "personally" and "this". Because those words need not be adjacent, ROUGE-L is less sensitive to exact phrasing than ROUGE-n.
 
 ROUGE is the standard evaluation metric for summarization, where coverage of the reference matters more than precision. `ditto`'s `rouge()` computes ROUGE-1, ROUGE-2, and ROUGE-L, selected with the `variant` argument:
 
@@ -236,17 +203,76 @@ tribble(
 
 ROUGE-1 and ROUGE-L agree everywhere in this table except on the reordered candidate. It contains every reference word, so ROUGE-1, which ignores order, scores it as a perfect match; ROUGE-L's longest common subsequence is broken up by the reordering and scores it lower.
 
+### METEOR
+
+METEOR uses both directions at once, BLEU's precision and ROUGE's recall, combining them into a single F-score over unigrams weighted heavily toward recall, so covering the reference counts for much more than avoiding extra words.
+
+Take the reference "to what extent do you agree with the statement". The candidate "do you agree" is perfectly precise, since every word it uses appears in the reference, but it recovers only three of the reference's nine words, and METEOR scores it 0.35. The candidate "to what extent do you really personally agree with the statement" recovers all nine and adds two words of its own, and scores 0.97.
+
+METEOR then applies a fragmentation penalty when the matching words are scattered rather than contiguous, so a candidate that matches the reference in one run scores higher than one matching the same words out of order.
+
+METEOR also relaxes what counts as a match. Where BLEU requires exact words, it extends matching to stems and synonyms: "walking" matches "walk", and a synonym from an external lexicon counts as a match. This generally produces better correlation with human judgments than BLEU, but it requires external resources, a stemmer and a synonym lexicon, which are not available for every language.
+
+`ditto`'s `meteor()` covers the exact-match and stem-matching stages only; it omits synonym matching. The table below scores it against the same four candidates used throughout this page:
+
+```{r}
+#| label: meteor-intro
+ref_meteor <- "to what extent do you agree with the statement"
+
+tribble(
+  ~candidate                                        , ~note              ,
+  "to what extent do you agree with the statement"  , "identical"        ,
+  "to what extent do you agree with this statement" , "one word differs" ,
+  "how much do you agree with the statement"        , "paraphrase"       ,
+  "what is your date of birth"                      , "unrelated"
+) |>
+  mutate(meteor = map_dbl(candidate, meteor, reference = ref_meteor)) |>
+  select(candidate, note, meteor)
+```
+
+The fragmentation penalty keeps even the identical candidate just under 1: matching every word in one contiguous run still costs a small penalty that only vanishes as the sentence gets longer.
+
+### CHRF
+
+CHRF (character n-gram F-score) applies the same precision and recall idea to character n-grams instead of word ones, averaged over every order from 1 up to 6 characters, the standard setting. Making the pieces smaller changes what counts as a partial match. Two forms of the same word share most of their characters, so "walking" against "walked" still matches on "walk", where BLEU needs whole words and finds nothing. METEOR reaches the same place through stemming, but that requires a stemmer for the language, while CHRF gets it from the characters themselves. CHRF++ extends the metric by also counting word bigrams.
+
+`ditto`'s `chrf()` computes this, scored against the same four candidates used throughout this page:
+
+```{r}
+#| label: chrf-intro
+ref_chrf <- "to what extent do you agree with the statement"
+
+tribble(
+  ~candidate                                        , ~note              ,
+  "to what extent do you agree with the statement"  , "identical"        ,
+  "to what extent do you agree with this statement" , "one word differs" ,
+  "how much do you agree with the statement"        , "paraphrase"       ,
+  "what is your date of birth"                      , "unrelated"
+) |>
+  mutate(chrf = map_dbl(candidate, chrf, reference = ref_chrf)) |>
+  select(candidate, note, chrf)
+```
+
+Character overlap survives where whole words differ, which lifts every score in this table. It also lifts the bottom: the unrelated candidate shares nothing but stray letters and still scores 0.15, so CHRF does not reach zero on unrelated text.
+
 ### Other n-gram metrics
 
-A few n-gram metrics round out the family without adding much beyond what Jaccard, cosine, BLEU, and ROUGE already cover.
+A few more n-gram metrics exist, none of which adds much for comparing two pieces of text: two are variations on ideas already covered, and two were built for other tasks.
 
-q-gram counts shared character n-grams directly, rather than reducing each string to a set (Jaccard) or a frequency vector compared by angle (cosine). It sits between the two and rarely changes the ranking either would produce. Available in `stringdist` as `method = "qgram"`.
+q-gram counts how often each character n-gram occurs in each string, then adds up the size of the difference for every n-gram appearing in either. The n-grams are single characters by default, so "yes" and "yet" reduce to these counts:
 
-NIST reweights BLEU's n-gram precision so that rare, more informative n-grams count for more than common ones. It was designed as an improvement over BLEU for machine translation evaluation but has been largely superseded by METEOR and CHRF, which correlate better with human judgment.
+|       | y | e | s | t |
+|-------|---|---|---|---|
+| "yes" | 1 | 1 | 1 | 0 |
+| "yet" | 1 | 1 | 0 | 1 |
 
-ABLEU extends BLEU with negative reference sentences, penalizing a candidate for resembling a bad translation as well as rewarding it for resembling a good one. It needs those negative references curated ahead of time, which most projects do not have on hand.
+The distance is the sum of the differences down the columns: 0 + 0 + 1 + 1 = 2. Available in `stringdist` as `method = "qgram"`.
 
-CIDEr is a TF-IDF-weighted n-gram metric built for scoring image captions against a set of reference captions. It is not designed for comparing two arbitrary pieces of text; it is mentioned here only because it commonly appears alongside BLEU and ROUGE in NLP evaluation literature.
+NIST reweights BLEU's n-gram precision so that matching an unexpected sequence counts for more than matching a predictable one. Matching "of the" says little, since nearly any English text contains it, while matching a distinctive phrase says a great deal. NIST works out which is which by counting how often each sequence appears across a corpus of reference translations. That makes it a corpus-level metric: it scores a system over a test set, not one pair of strings.
+
+ΔBLEU weights each reference by a human quality rating from −1 to +1, so a candidate is rewarded for matching a reference rated good and penalized for matching one rated bad. It was built for tasks with many acceptable outputs, such as generating conversational responses, and needs rated references prepared in advance, which most projects do not have.
+
+CIDEr scores image captions against a set of reference captions, weighting n-grams by how distinctive they are across a caption corpus, the same idea behind NIST's weighting. It then compares the weighted counts by angle, the same operation as the cosine section above. It is not designed for comparing two arbitrary pieces of text; it is mentioned here only because it commonly appears alongside BLEU and ROUGE in NLP evaluation literature.
 
 ## Embedding
 
