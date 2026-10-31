@@ -7,165 +7,70 @@ toc: true
 ---
 
 
-<details class="code-fold">
-<summary>Code</summary>
-
-``` r
-library(tidyverse)
-library(ellmer)
-
-theme_set(theme_minimal())
-
-color_primary <- "#2171b5"
-color_secondary <- "#888888"
-color_reference <- "gray50"
-```
-
-</details>
-
-Each token an LLM produces is the result of a random draw. The model assigns a probability to every token in its vocabulary, then samples a token from that distribution. The distribution is computed from the input and the model’s weights, and sampling from it means the same input can produce different output on different calls.
-
-Let’s demo this using a local LLM model to translate the same Dutch survey text to English 25 times and count how often each translation appears.
-
-``` r
-results <- replicate(25, {
-  chat <- chat_lmstudio(
-    model = "google/gemma-4-26b-a4b-qat",
-    system_prompt = "Translate the following Dutch survey text to English. Output only the translation, nothing else.",
-    params = params(temperature = 1)
-  )
-  chat$chat(
-    "Hieronder volgen een aantal uitspraken over hoe mensen zich kunnen voelen. Geef voor elke uitspraak aan in hoeverre deze op u van toepassing is."
-  )
-})
-
-tibble(translation = results) |>
-  count(translation, sort = TRUE)
-```
-
-| Translation | Count |
-|:---|---:|
-| Below are several statements about how people may feel. For each statement, indicate to what extent it applies to you. | 7 |
-| Below are several statements about how people may feel. For each statement, please indicate to what extent it applies to you. | 5 |
-| Below are a number of statements about how people may feel. For each statement, please indicate to what extent it applies to you. | 3 |
-| Below are several statements about how people might feel. For each statement, please indicate to what extent it applies to you. | 2 |
-| Below is a number of statements about how people may feel. For each statement, indicate to what extent it applies to you. | 2 |
-| Below are a number of statements about how people might feel. For each statement, indicate to what extent it applies to you. | 1 |
-| Below are a number of statements about how people might feel. For each statement, please indicate to what extent it applies to you. | 1 |
-| Below are several statements about how people may feel. For each statement, indicate the extent to which it applies to you. | 1 |
-| Below are several statements about how people may feel. For each statement, please indicate the extent to which it applies to you. | 1 |
-| Below are several statements about how people might feel. For each statement, indicate to what extent it applies to you. | 1 |
-| Below is a number of statements about how people may feel. For each statement, please indicate the extent to which it applies to you. | 1 |
-
-With temperature at 1, the same item produces several different translations across calls. The rest of this page explains why, and how to suppress the variation when consistent output is needed.
+A language model produces text one token at a time. At each step, the model computes a score for every token in its vocabulary, based on the prompt and the tokens it has produced so far. The higher a token’s score, the more likely it is to be chosen. That choice is a separate step, called decoding, which turns the scores into probabilities and, by default, draws one token at random, weighted by those probabilities. The drawn token is appended to the text, and the process repeats until the output is complete. A prompt sent to the model, together with its settings, is called a request. Because the draw happens at every step, two requests with the same prompt can produce different output.
 
 ## Temperature
 
-The shape of that distribution is controlled by a parameter called temperature. At each step, the model assigns a numerical score to every token in its vocabulary, with higher scores indicating that a token is more likely to come next. Before converting these scores into probabilities, the model divides them by the temperature value (the raw scores are called logits). The conversion itself is done by a function called softmax, which exponentiates each divided score and rescales the results so they sum to one. A lower temperature sharpens the distribution: the highest-scoring token receives most of the probability mass and is selected nearly every time. A higher temperature flattens the distribution so that lower-scoring tokens receive relatively more probability and are selected more often.
+Temperature controls how strongly the draw in the decoding step favours the highest-scoring tokens. The scores (called logits) can be any number, including negative ones, so they can’t serve as probabilities directly. The decoding step converts them with a function called softmax, which exponentiates each score and rescales the results so they sum to one. Temperature enters just before that conversion, by dividing every score by the temperature value. Dividing by a number below 1 widens the gaps between scores, so the highest-scoring token receives more of the probability and is drawn more often. Dividing by a number above 1 narrows the gaps, so lower-scoring tokens receive relatively more probability and are drawn more often.
 
-As an example, suppose a model is translating “tevreden” from Dutch into English and has assigned raw scores to five candidate tokens. Applying softmax at different temperatures produces the following distributions.
+At temperature 0, the division would be a division by zero, so inference engines handle this case separately: they skip the draw and take the highest-scoring token at every step. This is called greedy decoding, because it takes the best-scoring option at each step without looking ahead. With no draw left, the same scores always lead to the same token. That token becomes part of the input for the next step, so the next scores are the same as well, and the whole output repeats. Greedy decoding is therefore deterministic as long as the model computes identical scores for every request.
 
-![Candidate token probabilities under four temperature values. The raw logits are the same in each panel; only the temperature differs.](index_files/figure-commonmark/temperature-viz-1.svg)
+## Why temperature 0 can still give different output
 
-At temperature 0.1, the distribution concentrates almost entirely on the top token, making output effectively deterministic. At temperature 2, probability is spread across all candidates and variation between calls is high. Temperature 1 leaves the distribution unchanged from what the model computes directly; most APIs default to 1. At the limit, temperature 0 skips sampling entirely. Dividing by zero is undefined, so this case is handled separately: rather than scaling the logits, the model selects the highest-scoring token directly at every step.
+At temperature 0, two requests with the same prompt give different output only if the model computes different token scores. This can happen due to how computers add numbers. A score is the end result of many rounds of multiplying numbers and adding up the products, with thousands of terms in each sum. Computers store every number with a fixed number of significant digits and round the result of each addition to that many digits. Because of that rounding, the order in which numbers are added can change the result <span data-cite-id="he2025" data-cite-quote="[&quot;In other words, every time we add together floating-point numbers in a different order, we can get a completely different result.&quot;]" data-cite-page="" class="cite-ref">(He & Lab, 2025)</span>. In R, (0.1 + 0.2) + 0.3 gives 0.60000000000000009, while 0.1 + (0.2 + 0.3) gives 0.59999999999999998. In a model, adding the terms of a sum in a different order produces small differences in the scores in the same way.
 
-In ellmer, the temperature is set through the `params()` helper passed to the chat function. Applying this to our earlier example, setting it to 0 produces consistent translations.
+How large those differences are depends on how many digits the numbers keep. Models are often run with numbers stored in 16 bits, a format that saves memory but keeps fewer significant digits than 32-bit numbers <span data-cite-id="yuan2025" data-cite-quote="[&quot;Our findings show that inference using the commonly adopted BF16 precision is highly sensitive to variations in hardware and system configurations, such as tensor parallel size, evaluation batch size, and GPU types.&quot;]" data-cite-page="" class="cite-ref">(Yuan et al., 2025)</span>. With fewer digits, each rounding step loses more, so a different order produces larger differences in the scores.
 
-## Reproducibility in practice
+At temperature 0, a small difference in the scores changes the output only when it changes which token scores highest. That happens when the two highest-scoring tokens have nearly the same score, so that a difference in the last digits is enough to reverse their order <span data-cite-id="yuan2025" data-cite-quote="[&quot;In the context of LLMs, even small numerical variations in the logit values can affect the final token selection when the top probabilities are close.&quot;]" data-cite-page="" class="cite-ref">(Yuan et al., 2025)</span>. At a position where one token clearly scores highest, a small difference changes nothing. The larger differences that come with 16-bit numbers reverse more of these near-ties, while with 32-bit numbers the differences mostly stay too small to matter <span data-cite-id="yuan2025" data-cite-quote="[&quot;This increased variance arises because BF16’s limited mantissa bits (7 bits compared to FP16’s 10 bits) introduce larger errors in probability computations, increasing the likelihood of token flips when these fluctuations overlap with the small gap between top-1 and top-2 candidate tokens.&quot;,&quot;FP32 consistently achieves near-perfect reproducibility with negligible variance, FP16 shows moderate variability, while BF16 exhibits substantial instability.&quot;]" data-cite-page="" class="cite-ref">(Yuan et al., 2025)</span>. Long outputs are more likely to differ than short ones, because every extra token is another position where the two highest-scoring tokens can be nearly tied, and a single reversal means everything after it is computed from a different text.
 
-Setting temperature to 0 is therefore the right choice for any workflow where reproducibility matters, such as translating a questionnaire that may need to be re-run. For a given input, repeated calls will almost always produce identical output.
+Models run on GPUs, chips that perform thousands of additions at the same time on parallel units. A common explanation for differing scores is that these units finish in an unpredictable order and so shuffle the additions. This does not apply to the computations that produce the scores, which add up their terms in a fixed order set by the software <span data-cite-id="he2025" data-cite-quote="[&quot;However, the forward pass of an LLM involves no operations that require atomic adds. Thus, the forward pass in an LLM is in fact “run-to-run deterministic.”&quot;]" data-cite-page="" class="cite-ref">(He & Lab, 2025)</span>. The scores of two identical requests differ only if something changes that order: how the request is processed, or the hardware and software it runs on.
 
-Exact reproducibility is not guaranteed, however. Floating-point operations on GPUs are not always deterministic, and the order of parallel computations can vary across different hardware, library versions, or batch sizes. In practice this rarely changes the output, but it can. Some APIs expose a `seed` parameter to further reduce this variability.
+### How the request is processed
 
-## Prompt design and consistency
+A single request does not give the GPU enough sums to keep all its parallel units busy. A server therefore computes the requests that arrive at about the same moment together, in one pass. Such a group of requests is called a batch. Each request still gets its own sums; the batch only determines how the work is divided over the units.
 
-Temperature is not the only factor that affects how much output varies across calls. The prompt itself also shapes consistency, independently of sampling.
+How the work is divided depends on the batch size. With a large batch, there are enough sums for every unit to add up whole sums by itself. With a small batch there are too few, so the software splits each sum into parts that different units add up separately, and then combines the parts, which changes the order of the additions. The server sets a maximum batch size, but each batch contains whichever requests are being processed at that moment, and that changes as requests arrive and finish, even while one output is being generated. The same prompt, sent twice, can therefore be computed in batches of different sizes and come back with slightly different scores <span data-cite-id="he2025" data-cite-quote="[&quot;When you make a query to an inference endpoint, the amount of load the server is under is effectively “nondeterministic” from the user’s perspective. The load determines the batch size that the kernels are run under, and thus changes the eventual result of each individual request!&quot;]" data-cite-page="" class="cite-ref">(He & Lab, 2025)</span>.
 
-This happens for two reasons. First, constraining the output format reduces the number of tokens where variation can accumulate. A prompt that asks for only the translated text produces fewer decisions than one that allows commentary or alternatives, and fewer decisions means less opportunity for different tokens to be sampled. Second, task framing affects how confident the model is at each step. Asking to “translate” implies a single correct rendering, which concentrates probability on the most familiar phrasing. Asking to “suggest a translation” or “rephrase in English” signals that multiple renderings are acceptable, which spreads probability more evenly.
+How the server handles the prompt itself can change the order as well. Before generating any output, the model works through the whole prompt. A server may do this in one go, or split a long prompt into pieces that are processed one after another (chunked prefill). It may also store the intermediate results for prompts it has recently processed and reuse them when a new prompt starts with the same text, such as a shared system prompt (prefix caching). In both cases, the software can end up splitting the sums for the later part of the prompt into a part over stored results and a part over tokens computed now, a different order than processing the prompt in one go. The same prompt can therefore be computed one way for the first request and another way for a later one <span data-cite-id="he2025" data-cite-quote="[&quot;Thus, to achieve determinism in LLM inference our numerics must be invariant to both how many requests are processed at once and how each request gets sliced up in the inference engine.&quot;]" data-cite-page="" class="cite-ref">(He & Lab, 2025)</span>.
 
-The practical consequence is that both levers matter for reproducible workflows. Temperature 0 eliminates sampling randomness, but a loosely specified prompt leaves the model with high uncertainty at many token positions, and selecting the highest-scoring token at each of those positions can still produce different outputs when the model or infrastructure changes. A tightly specified prompt reduces that underlying uncertainty, making the output more stable regardless of temperature.
+### Hardware and software
 
-## Testing determinism in practice
+Running the same model on different hardware can change the order of the sums as well. Different types of GPU offer different built-in instructions for multiplying matrices, and these instructions can add up their terms in different internal orders <span data-cite-id="he2025" data-cite-quote="[&quot;Each tensor-core instruction (like say, wgmma.mma_async.sync.aligned.m64n128k16) may have a different reduction order internally.&quot;]" data-cite-page="" class="cite-ref">(He & Lab, 2025)</span>. The same model on another type of GPU can then compute its sums in another order. The number of GPUs matters too. A model too large for one GPU is divided across several, with each GPU computing its share of the sums before the shares are combined. Spreading the model over 2 or over 4 GPUs therefore splits many of the sums into 2 or 4 parts. Under greedy decoding, changing the type of GPU or the number of GPUs can give different outputs from the same model, just as changing the batch size can <span data-cite-id="yuan2025" data-cite-quote="[&quot;We demonstrate that the reproducibility of LLM performance is fragile: changing system configuration, such as evaluation batch size, GPU count, and GPU version, can introduce significant differences in the generated responses.&quot;]" data-cite-page="" class="cite-ref">(Yuan et al., 2025)</span>.
 
-The previous sections described two ways to push output toward determinism. Setting temperature to 0 removes the sampling step, so the highest-scoring token is selected at every position. A tightly specified prompt lowers the model’s uncertainty at those positions, leaving fewer places where a different token could plausibly be selected. Neither makes identical output certain, because selecting the highest-scoring token still depends on floating-point arithmetic that can vary across hardware and library versions. Knowing this does not tell us how often the output actually stays the same, so the only way to find out is to run the same input many times and count.
+The inference engine that runs the model can also change the order. Its code decides, for example, whether a sum is split into parts at all, and in blocks of what size its terms are added up <span data-cite-id="yuan2025" data-cite-quote="[&quot;In serving systems, several factors can change the order in which floating-point operations are executed, including: (1) continuous batching [36], which dynamically modifies the set of requests within a batch; (2) different operator implementations, such as Split-K versus Non-Split-K MatMul [23]; (3) operator hyperparameters, like the block size in MatMul or FlashAttention; (4) collective operations in parallel settings, such as AllReduce; and (5) parallelization strategies, such as tensor parallelism (TP), which distribute computation across multiple GPUs.&quot;]" data-cite-page="" class="cite-ref">(Yuan et al., 2025)</span>. Each engine, such as vLLM or llama.cpp, has its own code for this, so two engines running the same model on the same GPU need not add up the sums in the same order.
 
-How much room there is for variation also depends on the text being translated. A single unambiguous word leaves almost no uncertainty: there is one plausible translation, and the model lands on it on every run. Longer items, and items where several English renderings are equally natural, create more token positions where a small difference in the floating-point arithmetic could tip the model toward a different choice. To cover both cases, the test below translates 20 Dutch survey texts 100 times each, recording the distinct translations each item produced across its runs. Every call uses the same model and the same bare prompt, with temperature set to 0 and no seed set.
+A service that spreads its requests over several machines turns these differences into differences between requests. Two requests in a row may then be computed on different hardware or with different software, even when nothing about the requests themselves has changed.
 
-The items span the range of text types that appear in a translated questionnaire. Response options include both single unambiguous words and options where two or more English renderings are equally natural. Question stems range from short factual questions to a long trust item with an embedded contrast. Scale instructions are longer sentences that explain how to use a response scale. Complex items are long sentences built around a disjunction, asking the respondent to choose between two described alternatives. The set also includes two items containing Dutch-specific institutional terms whose standard English rendering differs between British and American usage.
+## Getting reproducible output
 
-The following code carries out the test.
+At temperature 0, two identical requests give different output when the order of the additions changes and the resulting differences in the scores are large enough to reverse two nearly tied tokens. The order depends on the batch size, on how the server processes the prompt, and on the hardware and software the model runs on. The size of the differences depends on the precision, and is larger with 16-bit numbers than with 32-bit ones. A commercial API or a shared in-house server computes other people’s requests alongside yours, so its batches can change with the load, and it may compute consecutive requests on different machines. Identical output is then not guaranteed.
 
-``` r
-items <- tibble(
-  type = c(
-    rep("Response option", 10),
-    rep("Question stem", 4),
-    rep("Scale instruction", 2),
-    rep("Complex item", 2),
-    rep("Culturally specific", 2)
-  ),
-  dutch = c(
-    "Ja",
-    "Nee",
-    "Nooit",
-    "Altijd",
-    "Weet niet",
-    "Eens",
-    "Helemaal mee eens",
-    "Enigszins mee eens",
-    "Soms",
-    "Doorgaans",
-    "Hoe oud bent u?",
-    "Hoe geïnteresseerd bent u in politiek?",
-    "Hoe tevreden bent u met uw leven als geheel?",
-    "In het algemeen gesproken, vindt u dat de meeste mensen te vertrouwen zijn, of vindt u dat men niet voorzichtig genoeg kan zijn?",
-    "Hieronder volgen een aantal uitspraken over hoe mensen zich kunnen voelen. Geef voor elke uitspraak aan in hoeverre deze op u van toepassing is.",
-    "Kunt u uw mening geven op een schaal van 0 tot 10, waarbij 0 'helemaal niet tevreden' betekent en 10 'volledig tevreden'?",
-    "Bent u, voor zover u weet, in het buitenland geboren, of zijn uw vader of moeder in het buitenland geboren?",
-    "Als u zou kiezen tussen een baan die meer bevredigend maar slecht betaald is, en een baan die minder bevredigend maar goed betaald is, welke zou u dan kiezen?",
-    "Heeft u in het afgelopen jaar contact gehad met een huisarts?",
-    "Bent u lid van een vakbond?"
-  )
-)
+One requirement is to make sure the batch size stays fixed. On a server that computes only your requests, sending them one at a time means each request is computed in a batch of one, with the work divided the same way every time. Prefix caching can still make the first request differ from later ones, because only the later ones reuse stored results for the prompt. Turning prefix caching off removes that difference. A shared server keeps the batch size from affecting the output if it computes one request at a time, or if it uses batch-invariant kernels, versions of the GPU code that add up each sum in the same order whatever the batch size <span data-cite-id="he2025" data-cite-quote="[&quot;On the other hand, when we enable our batch-invariant kernels, all of our 1000 completions are identical.&quot;]" data-cite-page="" class="cite-ref">(He & Lab, 2025)</span>.
 
-consistency_results <- items |>
-  mutate(
-    translations = map(dutch, \(text) {
-      replicate(100, {
-        chat <- chat_lmstudio(
-          model = "google/gemma-4-26b-a4b-qat",
-          system_prompt = "Translate the following Dutch survey text to English. Output only the translation, nothing else.",
-          params = params(temperature = 0)
-        )
-        chat$chat(text)
-      })
-    })
-  ) |>
-  unnest_longer(translations) |>
-  count(type, dutch, translation = translations)
-```
+Another requirement is to make sure the hardware and software stay the same. Even with a fixed batch size, another type of GPU, a different number of GPUs or another inference engine can change the order of the sums. Switching between 16-bit and 32-bit numbers changes the rounding instead. Recording the setup alongside the output makes it possible to rebuild it later.
 
-| Type | Source | Unique translations | Translation |
-|:---|:---|---:|:---|
-| Complex item | Als u zou kiezen tussen een baan die meer bevredigend maar slecht betaald is, en een baan die minder bevredigend maar goed betaald is, welke zou u dan kiezen? | 1 | If you had to choose between a job that is more satisfying but poorly paid, and a job that is less satisfying but well paid, which would you choose? |
-| Complex item | Bent u, voor zover u weet, in het buitenland geboren, of zijn uw vader of moeder in het buitenland geboren? | 1 | To the best of your knowledge, were you born abroad, or were your father or mother born abroad? |
-| Culturally specific | Bent u lid van een vakbond? | 1 | Are you a member of a trade union? |
-| Culturally specific | Heeft u in het afgelopen jaar contact gehad met een huisarts? | 1 | Have you had contact with a general practitioner in the past year? |
-| Question stem | Hoe geïnteresseerd bent u in politiek? | 1 | How interested are you in politics? |
-| Question stem | Hoe oud bent u? | 1 | How old are you? |
-| Question stem | Hoe tevreden bent u met uw leven als geheel? | 1 | How satisfied are you with your life as a whole? |
-| Question stem | In het algemeen gesproken, vindt u dat de meeste mensen te vertrouwen zijn, of vindt u dat men niet voorzichtig genoeg kan zijn? | 1 | In general, do you think most people are trustworthy, or do you think one cannot be cautious enough? |
-| Response option | Altijd | 1 | Always |
-| Response option | Doorgaans | 1 | Generally |
-| Response option | Eens | 1 | Agree |
-| Response option | Enigszins mee eens | 1 | Somewhat agree |
-| Response option | Helemaal mee eens | 1 | Completely agree |
-| Response option | Ja | 1 | Yes |
-| Response option | Nee | 1 | No |
-| Response option | Nooit | 1 | Never |
-| Response option | Soms | 1 | Sometimes |
-| Response option | Weet niet | 1 | Don’t know |
-| Scale instruction | Hieronder volgen een aantal uitspraken over hoe mensen zich kunnen voelen. Geef voor elke uitspraak aan in hoeverre deze op u van toepassing is. | 1 | Below are several statements about how people may feel. For each statement, please indicate to what extent it applies to you. |
-| Scale instruction | Kunt u uw mening geven op een schaal van 0 tot 10, waarbij 0 ‘helemaal niet tevreden’ betekent en 10 ‘volledig tevreden’? | 1 | Could you please provide your opinion on a scale from 0 to 10, where 0 means ‘not at all satisfied’ and 10 means ‘completely satisfied’? |
+Finally, you can reduce the chances of different output by running the model with 32-bit numbers instead of 16-bit ones. A change in batch size or hardware then rarely changes the output <span data-cite-id="yuan2025" data-cite-quote="[&quot;With FP32, almost all examples produce identical outputs across configurations, resulting in only 2.2% of the samples diverging.&quot;]" data-cite-page="" class="cite-ref">(Yuan et al., 2025)</span>. The cost is twice the memory and inference time <span data-cite-id="yuan2025" data-cite-quote="[&quot;However, this approach incurs significant costs: it doubles the memory usage and inference time compared to BF16, making it impractical for many production environments.&quot;]" data-cite-page="" class="cite-ref">(Yuan et al., 2025)</span>.
 
-Every item returned the same translation on all 100 runs, so each row shows a single string. Across all 20 items, spanning single words, long question stems, scale instructions, and items with embedded contrasts, fixing temperature at 0 produced complete consistency. The floating-point variation described above is possible in principle, but it did not surface here.
+When identical output cannot be guaranteed, you can still find out where the differences come from:
+
+- Find the first token where two outputs differ. If the engine can return the scores of the top candidate tokens (often called logprobs), compare the top two at that position. If they were far apart, small numerical differences can’t have flipped them, and the requests themselves probably differ.
+- Send the same request several times while the server is quiet, then again while it is busy or with several copies at once. Identical outputs in the first case and varying outputs in the second point to batching.
+- Compare the first request with later ones. If only the first differs, the server may be reusing stored results for a prompt it has seen before.
+- Ask whoever runs the service whether requests are spread over several machines. If so, two requests can be computed on different hardware.
+- Check that the request reaching the model is the one you sent: that nothing adds a system prompt and that the temperature setting is passed on.
+
+<div id="refs" class="references csl-bib-body hanging-indent" data-entry-spacing="0" data-line-spacing="2">
+
+<div id="ref-he2025" class="csl-entry">
+
+He, H., & Lab, T. M. (2025). *Defeating Nondeterminism in LLM Inference*. Thinking Machines Lab. https://doi.org/<https://doi.org/10.64434/tml.20250910>
+
+</div>
+
+<div id="ref-yuan2025" class="csl-entry">
+
+Yuan, J., Li, H., Ding, X., Xie, W., Li, Y.-J., Zhao, W., Wan, K., Shi, J., Hu, X., & Liu, Z. (2025). *Understanding and Mitigating Numerical Sources of Nondeterminism in LLM Inference*. arXiv. <https://doi.org/10.48550/arXiv.2506.09501>
+
+</div>
+
+</div>

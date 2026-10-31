@@ -2414,3 +2414,37 @@ Medium: application/pdf},
 	pages = {792--795},
 	file = {Friedman et al. - The biasing effects of scale-checking styles on response to a Likert scale.pdf:/Users/willem/Documents/Papers/Zotero/Friedman et al. - The biasing effects of scale-checking styles on response to a Likert scale.pdf:application/pdf},
 }
+
+
+@techreport{he2025,
+	title = {Defeating {Nondeterminism} in {LLM} {Inference}},
+	url = {https://thinkingmachines.ai/blog/defeating-nondeterminism-in-llm-inference/},
+	doi = {https://doi.org/10.64434/tml.20250910},
+	abstract = {Reproducibility is a bedrock of scientific progress. However, it’s remarkably difficult to get reproducible results out of large language models.
+For example, you might observe that asking ChatGPT the same question multiple times provides different results. This by itself is not surprising, since getting a result from a language model involves “sampling”, a process that converts the language model’s output into a probability distribution and probabilistically selects a token.
+What might be more surprising is that even when we adjust the temperature down to 0This means that the LLM always chooses the highest probability token, which is called greedy sampling. (thus making the sampling theoretically deterministic), LLM APIs are still not deterministic in practice (see past discussions here, here, or here). Even when running inference on your own hardware with an OSS inference library like vLLM or SGLang, sampling still isn’t deterministic (see here or here).},
+	language = {en},
+	urldate = {2026-10-29},
+	institution = {Thinking Machines Lab},
+	author = {He, Horace and Thinking Machines Lab},
+	month = sep,
+	year = {2025},
+	keywords = {AI, determinism, LLM},
+	file = {He and Thinking Machines Lab - 2025 - Defeating Nondeterminism in LLM Inference.pdf:/Users/willem/Documents/Papers/Zotero/He and Thinking Machines Lab - 2025 - Defeating Nondeterminism in LLM Inference.pdf:application/pdf},
+}
+
+
+@misc{yuan2025,
+	title = {Understanding and {Mitigating} {Numerical} {Sources} of {Nondeterminism} in {LLM} {Inference}},
+	url = {http://arxiv.org/abs/2506.09501},
+	doi = {10.48550/arXiv.2506.09501},
+	abstract = {Large Language Models (LLMs) are now integral across various domains and have demonstrated impressive performance. Progress, however, rests on the premise that benchmark scores are both accurate and reproducible. We demonstrate that the reproducibility of LLM performance is fragile: changing system configuration, such as evaluation batch size, GPU count, and GPU version, can introduce significant differences in the generated responses. This issue is especially pronounced in reasoning models, where minor rounding differences in early tokens can cascade into divergent chains of thought, ultimately affecting accuracy. For instance, under bfloat16 precision with greedy decoding, a reasoning model like DeepSeek-R1-Distill-Qwen-7B can exhibit up to 9\% variation in accuracy and 9,000 tokens difference in response length due to differences in GPU count, type, and evaluation batch size. We trace the root cause of this variability to the non-associative nature of floating-point arithmetic under limited numerical precision. This work presents the first systematic investigation into how numerical precision affects reproducibility in LLM inference. Through carefully controlled experiments across various hardware, software, and precision settings, we quantify when and how model outputs diverge. Our analysis reveals that floating-point precision - while critical for reproducibility - is often neglected in evaluation practices. Inspired by this, we develop a lightweight inference pipeline, dubbed LayerCast, that stores weights in 16-bit precision but performs all computations in FP32, balancing memory efficiency with numerical stability. Code is available at https://github.com/nanomaoli/llm\_reproducibility.},
+	urldate = {2026-10-29},
+	publisher = {arXiv},
+	author = {Yuan, Jiayi and Li, Hao and Ding, Xinheng and Xie, Wenya and Li, Yu-Jhe and Zhao, Wentian and Wan, Kun and Shi, Jing and Hu, Xia and Liu, Zirui},
+	month = oct,
+	year = {2025},
+	note = {arXiv:2506.09501 [cs.CL]},
+	keywords = {AI, determinism, LLM},
+	file = {Yuan et al. - 2025 - Understanding and Mitigating Numerical Sources of Nondeterminism in LLM Inference.pdf:/Users/willem/Documents/Papers/Zotero/Yuan et al. - 2025 - Understanding and Mitigating Numerical Sources of Nondeterminism in LLM Inference.pdf:application/pdf},
+}
