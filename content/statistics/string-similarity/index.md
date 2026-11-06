@@ -16,7 +16,7 @@ toc-depth: 3
 - [n-gram](#n-gram)
   - [Jaccard similarity](#jaccard-similarity)
   - [Cosine similarity](#cosine-similarity)
-  - [BLEU score](#bleu-score)
+  - [BLEU](#bleu)
   - [ROUGE](#rouge)
   - [METEOR](#meteor)
   - [CHRF](#chrf)
@@ -24,10 +24,8 @@ toc-depth: 3
 - [Embedding](#embedding)
   - [Whole-string cosine](#whole-string-cosine)
   - [BERTScore](#bertscore)
-  - [Calibrating BERTScore](#calibrating-bertscore)
   - [Other embedding metrics](#other-embedding-metrics)
-- [Learned metrics](#learned-metrics)
-  - [Choosing a metric](#choosing-a-metric)
+- [Choosing a metric](#choosing-a-metric)
 - [Item-level vs. document-level](#item-level-vs-document-level)
 
 <details class="code-fold">
@@ -45,7 +43,7 @@ options(digits = 2)
 
 String similarity metrics reduce the comparison between two pieces of text to a single number, making it possible to rank, filter, or aggregate comparisons at scale.
 
-These metrics fall into three categories, distinguished by what counts as similar. Edit distance metrics count the insertions, deletions, and substitutions needed to turn one string into the other, whether applied character by character or word by word. n-gram metrics don’t count edits at all: they ignore order and position entirely and instead compare which character or word sequences the two strings have in common. Embedding-based metrics set aside the surface text and compare the meaning a language model assigns to each string.
+These metrics fall into three categories, distinguished by what counts as similar. Edit distance metrics count the insertions, deletions, and substitutions needed to turn one string into the other, whether applied character by character or word by word. n-gram metrics cut both strings into short sequences of characters or words and compare which sequences the two have in common, wherever in the string they appear. Embedding-based metrics set aside the surface text and compare the meaning a language model assigns to each string.
 
 The examples below show how to compute various metrics in R, using the `stringdist` package and the development version of the `ditto` package. A few more peripheral metrics have no R implementation and are described without code.
 
@@ -66,27 +64,27 @@ Both `"next"` and `"text"` have 4 characters, so the normalized similarity is 1 
 
 ``` r
 tribble(
-  ~a                 , ~b                 , ~note                      ,
-  "agree"            , "agree"            , "identical"                ,
-  "next"             , "text"             , "one substitution (n → t)" ,
-  "agree"            , "agreed"           , "one insertion (add d)"    ,
-  "agree"            , "disagree"         , "prefix insertion (dis–)"  ,
-  "completely agree" , "completely agrre" , "typo (missing e)"         ,
-  "agree"            , "skip"             , "no characters in common"
+  ~a                 , ~b                , ~note                      ,
+  "agree"            , "agree"           , "identical"                ,
+  "next"             , "text"            , "one substitution (n → t)" ,
+  "agree"            , "agreed"          , "one insertion (add d)"    ,
+  "agree"            , "disagree"        , "prefix insertion (dis–)"  ,
+  "completely agree" , "completely agre" , "typo (missing e)"         ,
+  "agree"            , "skip"            , "no characters in common"
 ) |>
   mutate(similarity = stringsim(a, b, method = "lv"))
 ```
 
 </details>
 
-| a                | b                | note                     | similarity |
-|:-----------------|:-----------------|:-------------------------|-----------:|
-| agree            | agree            | identical                |       1.00 |
-| next             | text             | one substitution (n → t) |       0.75 |
-| agree            | agreed           | one insertion (add d)    |       0.83 |
-| agree            | disagree         | prefix insertion (dis–)  |       0.62 |
-| completely agree | completely agrre | typo (missing e)         |       0.94 |
-| agree            | skip             | no characters in common  |       0.00 |
+| a                | b               | note                     | similarity |
+|:-----------------|:----------------|:-------------------------|-----------:|
+| agree            | agree           | identical                |       1.00 |
+| next             | text            | one substitution (n → t) |       0.75 |
+| agree            | agreed          | one insertion (add d)    |       0.83 |
+| agree            | disagree        | prefix insertion (dis–)  |       0.62 |
+| completely agree | completely agre | typo (missing e)         |       0.94 |
+| agree            | skip            | no characters in common  |       0.00 |
 
 ### Other character-level metrics
 
@@ -98,7 +96,7 @@ Hamming distance counts positions where two same-length strings differ, characte
 
 LCS distance allows only insertions and deletions, not substitutions, so a single substitution costs two operations instead of one. LCS distances are always at least as large as Levenshtein distances on the same pair. Available as `method = "lcs"`.
 
-Jaro-Winkler counts how many characters in one string appear within a matching window of the other, then adds a bonus when the two strings share an identical prefix. That prefix weighting makes it a common choice for matching personal names, where a shared start (“Jon”, “Jonathan”) is a stronger signal than a shared ending, but it adds little when comparing full sentences or paragraphs, where prefix position carries no special meaning. Available as `method = "jw"`.
+Jaro-Winkler counts how many characters in one string appear within a matching window of the other, discounts matches that appear in a different order, and then adds a bonus when the two strings share an identical prefix. That prefix weighting makes it a common choice for matching personal names, where a shared start (“Jon”, “Jonathan”) is a stronger signal than a shared ending, but it adds little when comparing full sentences or paragraphs, where prefix position carries no special meaning. Available as `method = "jw"`, but the prefix bonus is off by default: at `p = 0` the score for “Jon” and “Jonathan” is 0.79, and setting `p = 0.1` raises it to 0.85.
 
 ### WER
 
@@ -144,7 +142,7 @@ tribble(
 | how much do you agree with the statement        | paraphrase       | 0.33 | 0.33 |
 | what is your date of birth                      | unrelated        | 0.89 | 0.89 |
 
-The two metrics agree everywhere except the reordered candidate, where WER charges a substitution for each displaced word while TER charges a single shift.
+The two metrics agree everywhere except the reordered candidate. WER has to delete “with the statement” from the front of the candidate and insert it again at the end, six edits for 6/9 = 0.67, while TER moves the block in one shift for 1/9 = 0.11.
 
 ## n-gram
 
@@ -184,13 +182,13 @@ tribble(
 | neither agree nor disagree | disagree nor agree neither | same characters, different order | 1.00 | 0.82 |
 | strongly strongly agree | strongly agree | repetition ignored | 1.00 | 0.86 |
 
-At `q = 1` only the character set matters, so `"neither agree nor disagree"` and `"disagree nor agree neither"` come out identical, and “strongly” appearing twice counts the same as once. Three-character pieces span word boundaries, so they change when words move. “nor disagree” contributes `"r d"` and `" di"`, and both disappear once the words are rearranged, which is why the reordered pair no longer scores 1. Repetition itself is still discarded either way, since a set records which pieces occur and never how many times.
+At `q = 1` only the character set matters, so `"neither agree nor disagree"` and `"disagree nor agree neither"` come out identical, and “strongly” appearing twice counts the same as once. Three-character pieces span word boundaries, so they change when words move. “nor disagree” contributes `"r d"` and `" di"`, and both disappear once the words are rearranged, which is why the reordered pair no longer scores 1. Repetition itself is still discarded either way, since a set records which pieces occur and never how many times. The repeated pair drops to 0.86 for the same reason the reordered pair drops: pieces that span a word boundary. The join in “strongly strongly” adds `"y s"` and `" st"`, so the two strings share 12 of 14 pieces.
 
 ### Cosine similarity
 
 Cosine similarity counts how often each character appears in each string, then asks whether the two strings have similar distributions. If the same characters show up with similar frequency in both strings, the score is high. If the distributions are very different, the score is low.
 
-For `"agree"` and `"disagree"`, the character frequencies are {a:1, e:2, g:1, r:1} and {a:1, d:1, e:2, g:1, i:1, r:1, s:1}. The dot product is (1×1) + (2×2) + (1×1) + (1×1) = 7. The magnitude of each frequency vector is √(1²+2²+1²+1²) = √7 ≈ 2.65 and √(1²+2²+1²+1²+1²+1²+1²) = 3. The similarity score is 7 / (2.65 × 3) ≈ **0.88**. The score is high because all of `"agree"`’s characters appear in `"disagree"` with the same frequency.
+For `"agree"` and `"disagree"`, the character frequencies are {a:1, e:2, g:1, r:1} and {a:1, d:1, e:2, g:1, i:1, r:1, s:1}. The dot product is (1×1) + (2×2) + (1×1) + (1×1) = 7. The magnitude of each frequency vector is √(1²+2²+1²+1²) = √7 ≈ 2.65 and √(1²+2²+1²+1²+1²+1²+1²) = √10 ≈ 3.16. The similarity score is 7 / (2.65 × 3.16) ≈ **0.84**. The score is high because all of `"agree"`’s characters appear in `"disagree"` with the same frequency.
 
 <details class="code-fold">
 <summary>Code</summary>
@@ -217,11 +215,13 @@ tribble(
 | agree | next | share only the letter ‘e’ | 0.38 |
 | yes | yesterday | all characters of ‘yes’ appear in ‘yesterday’ | 0.80 |
 
-### BLEU score
+### BLEU
 
 BLEU (Bilingual Evaluation Understudy) cuts both strings into pieces of consecutive words and measures the fraction of the candidate’s pieces that turn up in the reference. Measuring in that direction makes BLEU a precision score: it asks how much of the candidate is in the reference, not how much of the reference the candidate covers. It was built for evaluating machine translation, where the candidate is a system’s output and the reference a human translation.
 
 BLEU combines three ideas. First, *n-gram precision*: it checks matches at several lengths, from single words (unigrams) to pairs (bigrams), triples (trigrams), and longer sequences. Matching longer sequences is a stronger signal than matching single words, because the candidate would have to produce multiple words in exactly the right order. The standard implementation uses up to 4-grams. Second, *clipping*: each reference word can only be credited once, preventing a candidate that repeats a single word from scoring artificially high. Third, a *brevity penalty*: candidates shorter than the reference are penalized, since short strings have fewer n-grams to get wrong. For short strings, `max_n` is capped at the length of the shorter string, so a two-word label like “completely agree” is scored on unigrams and bigrams, not penalized for lacking 4-grams.
+
+Take the reference “to what extent do you agree with the statement” against the candidate “how much do you agree with the statement,” which replaces “to what extent” with “how much.” Six of the candidate’s eight words appear in the reference, so its unigram precision is 6/8. The two new words also break every longer piece that contains them: 5 of the candidate’s 7 bigrams appear in the reference, 4 of its 6 trigrams, and 3 of its 5 4-grams. BLEU combines the four precisions with a geometric mean, (6/8 × 5/7 × 4/6 × 3/5)^(1/4) ≈ 0.68. The candidate is one word shorter than the reference, so the brevity penalty applies. It equals exp(1 − reference length / candidate length), here exp(1 − 9/8) ≈ 0.88, and the score is 0.68 × 0.88 ≈ **0.60**. Because the precisions are multiplied, a single length with no matches at all sets the whole score to 0.
 
 The `bleu()` function from `ditto` takes a candidate string and a reference and returns a score between 0 and 1; the table below shows several examples.
 
@@ -246,7 +246,7 @@ tribble(
 | how much do you agree with the statement        | paraphrase       | 0.60 |
 | what is your date of birth                      | unrelated        | 0.00 |
 
-BLEU is a poor fit for strings only a few words long. On a two-word item like “completely agree”, the score is 1 for an exact match and 0 for anything else, since one differing word leaves no matching bigram. Capping max_n avoids penalizing such an item for lacking 4-grams, but the score still rests entirely on that one bigram.
+BLEU is a poor fit for strings only a few words long. On a two-word item like “completely agree”, the score is 1 for an exact match and 0 for any other two-word candidate, since one differing word leaves no matching bigram. Capping max_n avoids penalizing such an item for lacking 4-grams, but the score still rests entirely on that one bigram.
 
 ### ROUGE
 
@@ -254,7 +254,7 @@ ROUGE-n is the recall-oriented counterpart to BLEU, computed at a chosen n-gram 
 
 ROUGE-L replaces n-gram counts with the longest common subsequence: the longest set of words both strings contain in the same order, ignoring anything in between. Five words of “do you agree with the statement” survive inside “do you personally agree with this statement”, in order, split up by “personally” and “this”. Because those words need not be adjacent, ROUGE-L is less sensitive to exact phrasing than ROUGE-n.
 
-ROUGE is the standard evaluation metric for summarization, where coverage of the reference matters more than precision. `ditto`’s `rouge()` computes ROUGE-1, ROUGE-2, and ROUGE-L, selected with the `variant` argument:
+ROUGE is the standard evaluation metric for summarization, where coverage of the reference matters more than precision. `ditto`’s `rouge()` computes ROUGE-1, ROUGE-2, and ROUGE-L, selected with the `variant` argument. It returns an F-score by default, and `measure = "recall"` gives the recall described above. For ROUGE-L that is a simplification: Lin (2004) defines it as an F-score of LCS precision and recall, so the table shows only its recall half.
 
 ``` r
 ref_rouge <- "to what extent do you agree with the statement"
@@ -268,8 +268,20 @@ tribble(
   "what is your date of birth"                      , "unrelated"
 ) |>
   mutate(
-    rouge_1 = map_dbl(candidate, rouge, reference = ref_rouge, variant = "1"),
-    rouge_l = map_dbl(candidate, rouge, reference = ref_rouge, variant = "l")
+    rouge_1 = map_dbl(
+      candidate,
+      rouge,
+      reference = ref_rouge,
+      variant = "1",
+      measure = "recall"
+    ),
+    rouge_l = map_dbl(
+      candidate,
+      rouge,
+      reference = ref_rouge,
+      variant = "l",
+      measure = "recall"
+    )
   ) |>
   select(candidate, note, rouge_1, rouge_l)
 ```
@@ -278,9 +290,9 @@ tribble(
 |:---|:---|---:|---:|
 | to what extent do you agree with the statement | identical | 1.00 | 1.00 |
 | to what extent do you agree with this statement | one word differs | 0.89 | 0.89 |
-| how much do you agree with the statement | paraphrase | 0.71 | 0.71 |
+| how much do you agree with the statement | paraphrase | 0.67 | 0.67 |
 | the statement to what extent do you agree with | reordered | 1.00 | 0.78 |
-| what is your date of birth | unrelated | 0.13 | 0.13 |
+| what is your date of birth | unrelated | 0.11 | 0.11 |
 
 ROUGE-1 and ROUGE-L agree everywhere in this table except on the reordered candidate. It contains every reference word, so ROUGE-1, which ignores order, scores it as a perfect match; ROUGE-L’s longest common subsequence is broken up by the reordering and scores it lower.
 
@@ -317,11 +329,11 @@ tribble(
 | how much do you agree with the statement        | paraphrase       |   0.67 |
 | what is your date of birth                      | unrelated        |   0.06 |
 
-The fragmentation penalty keeps even the identical candidate just under 1: matching every word in one contiguous run still costs a small penalty that only vanishes as the sentence gets longer.
+The identical candidate scores 0.9993, shown as 1.00, because even a single contiguous run of matches carries a small fragmentation penalty, one that shrinks as the sentence gets longer.
 
 ### CHRF
 
-CHRF (character n-gram F-score) applies the same precision and recall idea to character n-grams instead of word ones, averaged over every order from 1 up to 6 characters, the standard setting. Making the pieces smaller changes what counts as a partial match. Two forms of the same word share most of their characters, so “walking” against “walked” still matches on “walk”, where BLEU needs whole words and finds nothing. METEOR reaches the same place through stemming, but that requires a stemmer for the language, while CHRF gets it from the characters themselves. CHRF++ extends the metric by also counting word bigrams.
+CHRF (character n-gram F-score) applies the same precision and recall idea to character n-grams instead of word ones, averaged over every order from 1 up to 6 characters, the standard setting. Making the pieces smaller changes what counts as a partial match. Two forms of the same word share most of their characters, so “walking” against “walked” still matches on “walk”, where BLEU needs whole words and finds nothing. METEOR reaches the same place through stemming, but that requires a stemmer for the language, while CHRF gets it from the characters themselves. CHRF++ extends the metric by also counting word unigrams and bigrams.
 
 `ditto`’s `chrf()` computes this, scored against the same four candidates used throughout this page:
 
@@ -346,7 +358,7 @@ tribble(
 | how much do you agree with the statement        | paraphrase       | 0.70 |
 | what is your date of birth                      | unrelated        | 0.15 |
 
-Character overlap survives where whole words differ, which lifts every score in this table. It also lifts the bottom: the unrelated candidate shares nothing but stray letters and still scores 0.15, so CHRF does not reach zero on unrelated text.
+Character overlap survives where whole words differ, which puts every non-identical candidate above its BLEU and METEOR scores. It also lifts the bottom: the unrelated candidate shares nothing but stray letters and still scores 0.15, where BLEU gives it 0.
 
 ### Other n-gram metrics
 
@@ -404,7 +416,7 @@ Both forms collapse the matrix to four numbers: mean pooling by taking the colum
 
 The token in that first row is one the tokenizer inserts rather than one it split off the text. Because it goes in front of every input regardless of the text, its starting vector is the same for every string. Attention then rewrites every row of that matrix, layer by layer, as a mixture of all the rows. The first row is rewritten like any other, so whatever distinguishes one string’s from another’s came from the text’s own tokens.
 
-Nothing so far makes the first row a better summary of the string than the average of all six. Training is the difference: an embedding model has its pooling form fixed before training starts, and the loss is computed through that form, scoring pairs on whatever it returns and adjusting the weights until matching pairs score high and mismatched pairs low. The other form returns a vector the loss never touched, so nothing ever shaped it. Pooling has to match the model for that reason, and `bge-m3` was trained with CLS pooling.
+Nothing so far makes the first row a better summary of the string than the average of all six. Training is the difference: an embedding model has its pooling form fixed before training starts, and the loss is computed through that form, scoring pairs on whatever it returns and adjusting the weights until matching pairs score high and mismatched pairs low. The other form returns a vector the loss never scored, so training never pushed it to place matching pairs together. Pooling has to match the model for that reason, and `bge-m3` was trained with CLS pooling.
 
 The angle comes from the same formula as the [character-count cosine](#cosine-similarity) above: the dot product of the two vectors divided by the product of their lengths. Dividing by the lengths leaves direction and drops magnitude, which suits an embedding. Training arranges the vectors by direction, pulling pairs that mean the same thing to point the same way and pushing everything else apart.
 
@@ -425,7 +437,7 @@ cosine_similarity(
 
 The paraphrase scores 0.87 and the unrelated question 0.53. The two questions have only “do you agree” in common, so the surface metrics score the pair far lower; CHRF gives it 0.43. The embedding score reflects the meaning the questions share rather than their wording.
 
-That 0.53 is the score this model gives text with no relationship at all, so a cosine on embeddings means something only next to other scores from the same model.
+The unrelated question’s 0.53 is still well above 0, so a cosine on embeddings means something only next to other scores from the same model.
 
 ### BERTScore
 
@@ -444,50 +456,21 @@ bertscore("what is your date of birth", "to what extent do you agree")
 #>      0.746      0.755      0.751
 ```
 
-The paraphrase scores 0.93 and the unrelated question 0.75. Both are high: even unrelated text scores above 0.7, so the raw separation is narrow. The ordering is correct, but the scores need calibrating before they work as thresholds.
-
-### Calibrating BERTScore
-
-The 0.75 on unrelated text is the model’s floor, not a sign the two questions have something in common. A model’s token vectors occupy a narrow region of the space available to them rather than spreading through it, so any two tokens point in broadly similar directions and every cosine between them starts well above 0. The floor sits wherever a particular model puts it.
-
-Measuring the floor turns the raw scores into something usable. `bertscore_baseline()` draws 400 random pairs from a set of sentences known to be unrelated, scores each pair, and averages the results, giving the score the model assigns to no relationship at all. Passing that baseline to `bertscore()` rescales each score as (x − baseline) / (1 − baseline), which puts unrelated text at 0 and leaves a perfect match at 1. Precision, recall, and f1 each get their own baseline and are rescaled separately.
-
-``` r
-baseline <- bertscore_baseline(seed = 1)
-
-bertscore(
-  "how much do you agree",
-  "to what extent do you agree",
-  baseline = baseline
-)[["f1"]]
-#> [1] 0.80
-bertscore(
-  "what is your date of birth",
-  "to what extent do you agree",
-  baseline = baseline
-)[["f1"]]
-#> [1] 0.29
-```
-
-After rescaling, the paraphrase stays at 0.80 while the unrelated question drops to 0.29, a separation the raw scores hid. The baseline is specific to the model and the language and should be estimated from text representative of the comparison.
+The paraphrase scores 0.93 and the unrelated question 0.75. Even the unrelated pair scores high because a model’s token vectors occupy a narrow region of the space available to them, so every cosine between two tokens starts well above 0. `bertscore()` can rescale scores against a baseline from `bertscore_baseline()`, the average score of 400 random pairs of unrelated sentences: a pair scoring exactly the baseline gets 0, a perfect match gets 1, and pairs less alike than the average random pair go negative. The rescaling is linear, so it makes the scores easier to read without changing their order or what a threshold separates. The baseline is specific to the model and the language, so it should be estimated from text like the text being compared.
 
 ### Other embedding metrics
 
 A few other embedding-based approaches solve the same problem as whole-string cosine and BERTScore.
 
-Word Mover’s Distance (WMD) frames similarity as a transport problem: each word in a string is placed at its position in embedding space, and WMD finds the minimum total cost to move every word in the candidate to the nearest word in the reference. Because the cost depends on how close word embeddings are rather than whether words are identical, WMD handles paraphrases without requiring exact matches: “car” and “automobile” are close in embedding space, so using one where the reference uses the other incurs a low transport cost.
+Word Mover’s Distance (WMD) frames similarity as a transport problem: each word in a string is placed at its position in embedding space, and WMD finds the cheapest way to move the candidate’s words onto the reference’s words. Every word on both sides has to be used, so a reference word with no close counterpart still has to be covered from a more distant candidate word, which raises the total cost. Because the cost depends on how close word embeddings are rather than whether words are identical, WMD handles paraphrases without requiring exact matches: “car” and “automobile” are close in embedding space, so using one where the reference uses the other incurs a low transport cost.
 
 Two things limit it. WMD relies on static word embeddings such as GloVe or Word2Vec, where each word maps to a single fixed vector regardless of context, so “bank” gets the same vector in “river bank” and “bank account”. It is also expensive: finding the optimal transport plan scales poorly with string length compared to cosine similarity or greedy token matching.
 
-MoverScore applies the same transport idea using contextual BERT embeddings instead of static word vectors, which removes the fixed-vector limitation. In practice, though, MoverScore and BERTScore perform similarly: matching each token to its single best counterpart, as BERTScore does, captures most of what the optimal transport plan adds, at a fraction of the computational cost.
+MoverScore applies the same transport idea using contextual BERT embeddings instead of static word vectors, which removes the fixed-vector limitation. On the benchmarks it was introduced with, it does only marginally better than BERTScore, and on par with BERTScore’s f1 when both use the same BERT layer. A likely reason is that each contextual token vector already carries information about the whole sentence, which makes BERTScore’s token-by-token matching less rigid than it looks.
 
-MEANT 2.0 and YiSi-1 take a different approach, scoring similarity from shallow semantic parses (who did what to whom) built on top of word embeddings, rather than from token-level matching. They correlate well with human judgment in evaluation studies but need a semantic role labeler for each language, which most languages don’t have, so they see little practical use outside a few well-resourced ones.
+MEANT 2.0 and YiSi-1_srl take a different approach, scoring similarity from shallow semantic parses (who did what to whom) built on top of word embeddings, rather than from token-level matching. They correlate well with human judgment in evaluation studies but need a semantic role labeler for each language, which most languages don’t have, so they see little practical use outside a few well-resourced ones.
 
-## Learned metrics
-
-Learned metrics fit a model on human similarity judgments and predict a score directly, rather than applying a fixed rule. BEER combines character n-grams and word bigrams in a regression; BLEND combines predictions from around thirty existing metrics; RUSE combines several pretrained sentence embedding models. All three need annotated training data for the domain they are applied to and generalize poorly outside it, which makes them a poor fit for a one-off comparison task. None has an R implementation.
-
-### Choosing a metric
+## Choosing a metric
 
 Levenshtein, Jaccard, and cosine often agree, but they diverge in predictable ways that reflect what each one measures.
 
