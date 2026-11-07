@@ -22,23 +22,23 @@ mu <- 0.5
 set.seed(3)
 ```
 
-Meta-analysis combines estimates from a related set of studies into a single estimate, weighting each study by how precisely it estimated the effect. Individual studies differ in sample size and design, so some carry more information about the effect than others. Combining them into a single weighted estimate makes better use of the available evidence than looking at any one study alone.
+A study estimates an effect size from a sample of participants. That estimate is uncertain: another sample from the same population would have given a somewhat different estimate, and the smaller the sample, the larger that difference tends to be. A meta-analysis collects the estimates of several studies that address the same question and combines them into one, giving more weight to the more precise estimates.
 
-## Modelling effect sizes
+The simplest way of combining them assumes that the studies differ only by chance, as if each had drawn its own sample from one population with one effect size. Studies usually differ in more than that. One study of an intervention may be run among students and another among older adults, or one may measure the outcome with a questionnaire and another by observing behaviour, and the effect size can differ with those choices. Whether one combined estimate is enough to summarize the studies then depends on how much the effect size varies. If it varies little, the combined estimate describes each study well. If it varies a lot, the combined estimate is only an average, and a report also needs to say how far the effect size in a particular study is likely to be from it. Using simulated data, we work out how to tell these cases apart and what to report in each.
 
-Combining studies means first choosing how we think they relate to each other: whether they are all estimating one shared effect, or whether the effect varies from study to study. Different meta-analysis models make different assumptions here, and the simplest one assumes all studies are estimating the same effect.
+## Sampling error
 
-Even with one shared effect, no single study recovers that value exactly. Each study estimates the effect from a limited number of participants, and individual participants vary in their responses for reasons that have nothing to do with the effect itself. A different set of participants, even under an otherwise identical study, would produce a somewhat different estimate: this is sampling error. What differs between studies is not the effect being estimated, but how far sampling error moves each study's estimate away from it, an amount captured by that study's sampling variance.
+Even studies that share one effect size report different estimates. Participants differ from each other in ways unrelated to the effect, and which of them end up in a sample is a matter of chance. The difference between a study's estimate and the effect size in its population is called its sampling error. For any single study it is unknown, because the effect size itself is unknown, but how large it tends to be can be calculated. A study's sampling variance is the variance of the estimates it would produce if it were repeated many times with new samples from the same population.
 
-A study's sampling variance comes from its sample size: with more participants, the estimate is based on more information and would vary less if the study were repeated, so larger studies have smaller sampling variances and more precise estimates.
+The sampling variance depends mostly on the number of participants. In a large sample, chance differences between participants largely cancel out, so repetitions of a large study give similar estimates. The larger a study, the smaller its sampling variance and the closer its estimate tends to lie to the effect size.
 
-Common effect sizes include Cohen's d for standardized mean differences between groups, the log odds ratio for binary outcomes, and Fisher's z for correlations. Each has a known sampling variance formula derived from the study's sample size and design.
+## The equal-effects model
 
-## The fixed effects model
+Combining studies means first choosing how we think they relate to each other: whether they are all estimating one shared effect, or whether the effect varies from study to study. Different meta-analysis models make different assumptions here.
 
-Under the fixed effects model, the only source of variation between study estimates is sampling error; there is no between-study heterogeneity. Studies are weighted by their precision (the inverse of the sampling variance) and combined into a pooled estimate. The simulation below demonstrates how this works.
+The simplest model, the equal-effects model, assumes that all studies estimate one population effect μ: each study's estimate is μ plus sampling error. The same model also appears in the literature as the fixed-effect or common-effect model.
 
-The simulation generates 5 studies, each comparing a control and treatment group of equal size, with the effect size (μ) set to 0.5. The effect size we calculate is a Cohen's d, stored as `yi`, and its sampling variance is stored as `vi`, based on 5 different sample sizes.
+The simulation generates five studies with a shared population effect μ = 0.5. Each compares a treatment and a control group of equal size, from 10 to 250 per group. `escalc()` computes each study's standardized mean difference as Hedges' g (`yi`), a version of Cohen's d corrected for small-sample bias, along with its sampling variance (`vi`).
 
 ```{r}
 #| label: simulate
@@ -74,33 +74,21 @@ data <- map(ns, \(n) {
 data
 ```
 
-The effect sizes vary around 0.5, and larger studies have smaller sampling variances because more observations reduce estimation error.
-
-### Pooling by precision
-
-A plain average of the effect sizes treats a small study and a large one equally. Meta-analysis instead weights each study by the inverse of its sampling variance, so more precise studies count for more. The pooled estimate is the weighted mean of the effect sizes, and its standard error is the square root of the reciprocal of the total weight.
+A plain average of the effect sizes treats a small study and a large one equally. The equal-effects model instead weights each study by the inverse of its sampling variance, so more precise studies count for more. The pooled estimate is the weighted mean of the effect sizes, and its standard error is the square root of the reciprocal of the total weight.
 
 ```{r}
-#| label: weighting
-w <- 1 / data$vi
-
-pooled <- sum(w * data$yi) / sum(w)
-pooled
+#| label: equal-effects
+fit_ee <- rma(yi, vi, data = data, method = "EE")
+fit_ee
 ```
 
-The output of `rma()` with `method = "FE"` matches the weighted mean calculation above.
-
-```{r}
-#| label: fixed-effect
-fit_fe <- rma(yi, vi, data = data, method = "FE")
-fit_fe
-```
+A related model, the fixed-effects model (`method = "FE"`), allows the population effects to differ and estimates their weighted average across the included studies. It returns the same numbers as `method = "EE"`; what changes is that its inference is limited to the studies in the meta-analysis.
 
 ## Heterogeneity
 
-When studies differ in populations, procedures, or outcome measures, the effect varies across studies. When it does, the observed effect sizes vary more than sampling error alone would produce, and the fixed effects model is no longer appropriate.
+When studies differ in populations, procedures, or outcome measures, the population effect can vary across studies. When it does, the observed effect sizes vary more than sampling error alone would produce, and the equal-effects model is no longer appropriate.
 
-The simulation below extends the previous one so that each study draws its own true effect from a normal distribution centered on `mu`. The spread of that distribution is the between-study variance, `tau2`. Three quantities describe how much of this extra variation is present.
+The simulation below extends the previous one so that each study draws its own population effect from a normal distribution centered on `mu`. The spread of that distribution is the between-study variance, `tau2`. Three quantities describe how much of this extra variation is present.
 
 ```{r}
 #| label: simulate-het
@@ -139,7 +127,17 @@ data <- map2(ns, thetas, \(n, theta) {
 data
 ```
 
+### Testing for heterogeneity (Q)
 
+Q compares the observed spread of the estimates with the spread that sampling error alone would produce. Each study's squared distance from the pooled estimate is divided by its sampling variance, and these are summed. Under equal effects, Q has an expected value of k − 1 and a chi-square distribution with k − 1 degrees of freedom.
+
+```{r}
+#| label: q-test
+fit_ee_het <- rma(yi, vi, data = data, method = "EE")
+fit_ee_het
+```
+
+Here Q(`r fit_ee_het$k - 1`) = `r sprintf("%.2f", fit_ee_het$QE)`, p = `r sub("^0", "", sprintf("%.2f", fit_ee_het$QEp))`, so the test does not reject equal effects, although each simulated study has its own population effect. A non-significant Q means the variation could not be distinguished from sampling error, not that the effects are equal.
 
 ### Between-study variance (tau²)
 
@@ -160,41 +158,17 @@ I² converts tau² into a proportion: the share of total variation in observed e
 fit_re$I2
 ```
 
-The fixed effects model, fit to the same data, does not account for this between-study variance, so its confidence interval is too narrow.
+## The random-effects model
 
-```{r}
-#| label: fixed-effect-het
-rma(yi, vi, data = data, method = "FE")
-```
+Once tau² is estimated, it is added to each study's sampling variance before computing weights. Where the equal-effects model uses weights of 1/vi, the random-effects model uses 1/(vi + tau²). Adding the same tau² to each denominator reduces the variation in weights across studies: a study with a very small vi and one with a large vi receive more similar weights once tau² is added to both.
 
-## The random effects model
+Compared with the equal-effects fit (estimate `r sprintf("%.3f", coef(fit_ee_het))`, SE `r sprintf("%.3f", fit_ee_het$se)`), the random-effects model gives an estimate of `r sprintf("%.3f", coef(fit_re))` with a standard error of `r sprintf("%.3f", fit_re$se)`. The standard error is larger because between-study variance adds uncertainty beyond sampling error.
 
-Once tau² is estimated, it is added to each study's sampling variance before computing weights. Where the fixed effects model uses weights of 1/vi, the random effects model uses 1/(vi + tau²). Adding the same tau² to each denominator reduces the variation in weights across studies: a study with a very small vi and one with a large vi receive more similar weights once tau² is added to both.
-
-```{r}
-#| label: re-weights
-ws <- 1 / (data$vi + fit_re$tau2)
-
-re_pooled <- sum(ws * data$yi) / sum(ws)
-re_se <- sqrt(1 / sum(ws))
-
-c(estimate = re_pooled, se = re_se)
-```
-
-These match the estimate and standard error from `fit_re`. The pooled estimate barely shifts, but the standard error is larger, because between-study variance contributes uncertainty beyond what sampling error alone would produce.
-
-```{r}
-#| label: random-effects-output
-fit_re
-```
-
-The random effects model estimates two parameters: μ, the mean effect across studies, and tau², the between-study variance. The confidence interval on μ describes how precisely the mean is estimated. The prediction interval describes where a new study's effect is likely to fall; it is wider than the confidence interval because it accounts for tau² as well as uncertainty in μ.
+The random-effects model estimates two parameters: μ, the mean effect across studies, and tau², the between-study variance. The confidence interval on μ describes how precisely the mean is estimated. The prediction interval describes where a new study's effect is likely to fall; it is wider than the confidence interval because it accounts for tau² as well as uncertainty in μ.
 
 ```{r}
 #| label: prediction-interval
 predict(fit_re)
 ```
-
-A large I² and a narrow confidence interval on the mean can occur together when many studies contribute; in that case, the prediction interval will be wide, because it accounts for the full between-study variance.
 
 The methods here assume each study contributes one independent effect size. When studies contribute multiple effect sizes that are not independent, such as from multiple outcomes or a shared control group, see [Dependent Effect Sizes](../dependent-effect-sizes/); when the within-study and between-study variation are themselves of interest, see [Multilevel Meta-Analysis](../multilevel/).
