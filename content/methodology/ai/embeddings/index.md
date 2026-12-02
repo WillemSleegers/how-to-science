@@ -5,9 +5,9 @@ toc: true
 ---
 
 
-- [From text to a list of numbers](#from-text-to-a-list-of-numbers)
-- [Pooling is a choice](#pooling-is-a-choice)
+- [From tokens to a text](#from-tokens-to-a-text)
 - [How the lists get arranged](#how-the-lists-get-arranged)
+- [Pooling is a choice](#pooling-is-a-choice)
 - [Comparing two embeddings](#comparing-two-embeddings)
 - [Reading a similarity score](#reading-a-similarity-score)
 - [Choosing a model](#choosing-a-model)
@@ -34,32 +34,17 @@ An embedding is a list of numbers standing in for a piece of text, arranged so t
 
 Comparing texts this way is what lets survey items be matched across questionnaires, open-ended responses be grouped by what they say, and a translation be checked against its source.
 
-Four things have to happen for a similarity score between two texts to mean anything:
+## From tokens to a text
 
-- A piece of text has to become a list of numbers.
-- Those lists have to be arranged so that similar meaning gives similar numbers.
-- Two lists have to be turned into one number saying how close they are.
-- That number has to be interpreted.
+Embedding a text runs on the machinery described in [LLM Basics](../basics/), and three facts from there carry the rest of this page. A text is first cut into tokens, the words and word fragments making up the model’s fixed vocabulary. Every token in that vocabulary is stored together with a list of numbers that starts out arbitrary and is adjusted throughout training, so tokens used in similar ways end up with similar lists. Attention then rewrites a copy of those lists, layer by layer, using the tokens around each one, so that by the end each token’s list reflects the text it appears in rather than the word on its own. Stored or rewritten, these per-token lists are called token embeddings.
 
-## From text to a list of numbers
+That leaves one list per token, and what we are after is one list for the text. No table can supply it. A table works for tokens precisely because the set of tokens is fixed and finite, so every entry can be written down in advance. Texts are the opposite: tokens combine into sentences without limit, so no table drawn up beforehand could contain the sentence you happen to want. There is no entry for “how old are you”, and none for any of the sentences nobody has written yet. A text’s list has to be worked out on the spot.
 
-A text is split into tokens first, which are words or word fragments. Tokenizing is what gives the model a finite vocabulary to work with: the number of possible texts is unlimited, but the set of pieces they are built from is fixed, so a table can hold an entry for every piece. Each token in the vocabulary has an index number identifying it, and what the table stores against that index is not a single number but a list of them. One number could only arrange tokens along a single axis, from low to high. Words differ in many ways at once: their grammatical role, how concrete they are, what kind of thing they refer to. A list has room for several of those distinctions at the same time, and it is this list, rather than the characters, that the model computes on. [LLM Basics](../basics/) covers this machinery in more detail.
+The list we are after is a text embedding: the same idea at a different unit, a list of numbers standing in for a piece of language, one per passage rather than one per token. The shared name is the source of a good deal of confusion.
 
-Those stored lists are called embeddings too, which is the source of a good deal of confusion. Both senses describe a list of numbers standing in for a piece of language, arranged so that similar pieces get similar lists, and what separates them is the unit. A token embedding stands in for one word or word fragment, and there is a finite number of those, so they can all sit in a table and be looked up. A text embedding stands in for a whole passage, and no table could hold those: there is no entry for “how old are you”, nor for any of the sentences nobody has written yet. A text embedding has to be built rather than retrieved.
-
-Attention is what makes building one possible. Each token’s list is rewritten using the tokens around it, so the list at “bank” comes out different in “river bank” than in “savings bank”. By the final layer, every token’s list carries information about the text it sits in rather than about the word alone, which is what makes these lists usable as material for a text-level one.
-
-That still leaves one list per token, and comparing two texts needs one list each. Combining the token lists into a single list is called pooling, and two approaches are common. Mean pooling averages the token lists element by element. CLS pooling takes the list belonging to one designated token that training made stand for the whole input.
+Those rewritten token lists are what a text embedding gets built from. That still leaves one list per token, and comparing two texts needs one list each. Combining the token lists into a single list is called pooling, and two approaches are common. Mean pooling averages the token lists element by element. CLS pooling takes the list belonging to one designated token that training made stand for the whole input.
 
 The pooling has to match how the model was trained. `bge-m3` was trained with CLS pooling, so averaging its token lists produces a representation that training never optimized.
-
-## Pooling is a choice
-
-Pooling discards which token contributed what. That is usually a good trade, because one list per text is cheap to store and quick to compare, and it is the form a vector database holds.
-
-Keeping every token list instead supports a different comparison: match each token in one text to its closest counterpart in the other, then score the pair from those matches. BERTScore on the [string similarity](../../../statistics/string-similarity/) page works this way, which is why it reports precision and recall rather than a single number. The cost is storage proportional to the number of tokens instead of one fixed-length list per text.
-
-A third form drops the fixed-length list and stores a weight for each vocabulary term the text contains, which keeps exact-term matching available. `bge-m3` produces all three from a single pass over the text: a pooled list, the unpooled token lists, and term weights.
 
 ## How the lists get arranged
 
@@ -68,6 +53,14 @@ A generative model is trained to predict the next token. An embedding model is t
 Embedding models are commonly encoders, which read a text and produce vectors but have no mechanism for generating text. Others start from a generative model and retrain it contrastively, which is what makes the resulting vectors suitable for comparison.
 
 Hidden-layer vectors pulled out of a chat model are a by-product of next-token prediction rather than a target of training, so they generally compare texts less well than a model built for the purpose.
+
+## Pooling is a choice
+
+Pooling discards which token contributed what. That is usually a good trade, because one list per text is cheap to store and quick to compare, and it is the form a vector database holds.
+
+Keeping every token list instead supports a different comparison: match each token in one text to its closest counterpart in the other, then score the pair from those matches. BERTScore on the [string similarity](../../../statistics/string-similarity/) page works this way, which is why it reports precision and recall rather than a single number. The cost is storage proportional to the number of tokens instead of one fixed-length list per text.
+
+A third form drops the fixed-length list and stores a weight for each vocabulary term the text contains, which keeps exact-term matching available. `bge-m3` produces all three from a single pass over the text: a pooled list, the unpooled token lists, and term weights.
 
 ## Comparing two embeddings
 
