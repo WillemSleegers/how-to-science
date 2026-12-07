@@ -6,18 +6,16 @@ function toggleTheme() {
   localStorage.setItem("theme", isDark ? "dark" : "light")
 }
 
+// The TOC state lives as a class on <html>, so the static page layout and the
+// TableOfContents islands can react to it with the `toc-hidden:` variant.
+function toggleToc() {
+  document.documentElement.classList.toggle("toc-hidden")
+}
+
 const itemClass =
   "flex w-full cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5 text-sm text-foreground outline-none transition-colors focus:bg-accent focus:text-accent-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50"
 
-export function ActionsMenu({
-  showTocToggle,
-  tocOpen,
-  onTocToggle,
-}: {
-  showTocToggle: boolean
-  tocOpen: boolean
-  onTocToggle: () => void
-}) {
+export function ActionsMenu({ showTocToggle }: { showTocToggle: boolean }) {
   return (
     <DropdownMenu.Root>
       <DropdownMenu.Trigger
@@ -39,9 +37,10 @@ export function ActionsMenu({
             <span className="hidden dark:inline">Light mode</span>
           </DropdownMenu.Item>
           {showTocToggle && (
-            <DropdownMenu.Item className={itemClass} onSelect={onTocToggle}>
+            <DropdownMenu.Item className={itemClass} onSelect={toggleToc}>
               <PanelRightIcon className="h-4 w-4" />
-              {tocOpen ? "Hide table of contents" : "Show table of contents"}
+              <span className="toc-hidden:hidden">Hide table of contents</span>
+              <span className="hidden toc-hidden:inline">Show table of contents</span>
             </DropdownMenu.Item>
           )}
         </DropdownMenu.Content>

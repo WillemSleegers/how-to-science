@@ -4,21 +4,21 @@ import remarkGfm from "remark-gfm"
 import remarkMath from "remark-math"
 import rehypeRaw from "rehype-raw"
 import rehypeKatex from "rehype-katex"
-import { CitationDialog } from "./CitationDialog"
 import { slugify } from "@/lib/headings"
 import { preprocessCallouts } from "@/lib/callouts"
 import { splitMultiCitations } from "@/lib/citations"
 import { resolveInternalHref, resolveAssetSrc } from "@/lib/links"
 import { createHighlighter } from "shiki"
 
+// This component only runs at build time (no client: directive), so the
+// highlighter is created once on the server and never shipped to the browser.
+// Cached on globalThis so dev-server reloads reuse it.
 const g = globalThis as typeof globalThis & { __shikiHighlighter?: ReturnType<typeof createHighlighter> }
-if (!g.__shikiHighlighter) {
-  g.__shikiHighlighter = createHighlighter({
-    themes: ["github-light", "github-dark"],
-    langs: ["r", "python", "javascript", "typescript", "bash", "sql", "json", "yaml"],
-  })
-}
-const highlighterPromise = g.__shikiHighlighter
+g.__shikiHighlighter ??= createHighlighter({
+  themes: ["github-light", "github-dark"],
+  langs: ["r", "python", "javascript", "typescript", "bash", "sql", "json", "yaml"],
+})
+const highlighter = await g.__shikiHighlighter
 
 interface MarkdownContentProps {
   content: string
@@ -34,8 +34,6 @@ function nodeText(children: React.ReactNode): string {
 }
 
 function CodeBlock({ children }: { children?: React.ReactNode }) {
-  const highlighter = React.use(highlighterPromise)
-
   const codeEl = React.Children.toArray(children).find(
     (c): c is React.ReactElement<{ className?: string; children?: unknown }> =>
       React.isValidElement(c) && (c as React.ReactElement).type === "code"
@@ -118,11 +116,8 @@ export function MarkdownContent({ content, slug }: MarkdownContentProps) {
     ),
   }
   return (
-    <>
-      <ReactMarkdown components={pageComponents} remarkPlugins={[remarkGfm, remarkMath]} rehypePlugins={[rehypeRaw, rehypeKatex]}>
-        {splitMultiCitations(preprocessCallouts(content))}
-      </ReactMarkdown>
-      <CitationDialog />
-    </>
+    <ReactMarkdown components={pageComponents} remarkPlugins={[remarkGfm, remarkMath]} rehypePlugins={[rehypeRaw, rehypeKatex]}>
+      {splitMultiCitations(preprocessCallouts(content))}
+    </ReactMarkdown>
   )
 }

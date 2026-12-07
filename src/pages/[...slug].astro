@@ -1,7 +1,11 @@
 ---
 import { getEntry } from "astro:content"
+import { ChevronRightIcon } from "lucide-react"
 import Layout from "@/layouts/main.astro"
-import { AppShell } from "@/components/AppShell"
+import { MarkdownContent } from "@/components/MarkdownContent"
+import { ActionsMenu } from "@/components/ActionsMenu"
+import { TableOfContents } from "@/components/TableOfContents"
+import { CitationDialog } from "@/components/CitationDialog"
 import { extractHeadings, stripQuartoToc } from "@/lib/headings"
 import { loadNav, collectAllSlugs, findTrail } from "@/lib/nav"
 import type { Crumb } from "@/lib/nav"
@@ -24,16 +28,61 @@ if (!entry) {
 const content = stripQuartoToc(entry.body ?? "")
 const headings = extractHeadings(content)
 const tocDepth: number = entry.data["toc-depth"] ?? getGlobalTocDepth()
+const tocHeadings = headings.filter((h) => h.level <= tocDepth)
+const showToc = tocHeadings.length > 0
+const title = entry.data.title ?? ""
+
+// Everything here renders to static HTML at build time. Only the components
+// with a client: directive (actions menu, TOC, citation sheet) ship JavaScript.
 ---
 
 <Layout title={entry.data.title ?? slug}>
-  <AppShell
-    client:load
-    content={content}
-    title={entry.data.title ?? ""}
-    slug={slug}
-    headings={headings}
-    tocDepth={tocDepth}
-    trail={trail}
-  />
+  <div
+    class:list={[
+      "mx-auto grid min-h-screen w-full max-w-6xl grid-cols-1 transition-[grid-template-columns,column-gap] duration-300 ease-in-out",
+      showToc
+        ? "min-[72rem]:grid-cols-[minmax(0,1fr)_14rem] min-[72rem]:gap-x-12 toc-hidden:min-[72rem]:grid-cols-[minmax(0,1fr)_0rem] toc-hidden:min-[72rem]:gap-x-0"
+        : "min-[72rem]:grid-cols-[minmax(0,1fr)_0rem] min-[72rem]:gap-x-0",
+    ]}
+  >
+    <div class="min-w-0 px-6 py-8 pb-24 lg:px-8">
+      <div class="mx-auto w-full max-w-none lg:max-w-3xl">
+        <div class="mb-8 flex items-center">
+          {
+            trail.length > 1 && (
+              <nav
+                aria-label="Breadcrumb"
+                class="flex flex-wrap items-center gap-1.5 text-sm text-muted-foreground"
+              >
+                {trail.map((crumb, i) => (
+                  <span class="flex items-center gap-1.5">
+                    {i > 0 && <ChevronRightIcon className="size-3.5 opacity-60" />}
+                    {crumb.href ? (
+                      <a href={crumb.href} class="transition-colors hover:text-foreground">
+                        {crumb.title}
+                      </a>
+                    ) : (
+                      <span class={i === trail.length - 1 ? "text-foreground" : undefined}>
+                        {crumb.title}
+                      </span>
+                    )}
+                  </span>
+                ))}
+              </nav>
+            )
+          }
+          <div class="ml-auto flex items-center">
+            <ActionsMenu client:load showTocToggle={showToc} />
+          </div>
+        </div>
+        <div class="prose prose-neutral max-w-none dark:prose-invert">
+          <h1>{title}</h1>
+          {showToc && <TableOfContents client:load variant="inline" headings={tocHeadings} />}
+          <MarkdownContent content={content} slug={slug} />
+        </div>
+      </div>
+    </div>
+    {showToc && <TableOfContents client:load variant="panel" headings={tocHeadings} />}
+  </div>
+  <CitationDialog client:load />
 </Layout>
